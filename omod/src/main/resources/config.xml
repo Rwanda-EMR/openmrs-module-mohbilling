@@ -6,7 +6,7 @@
     <!-- Base Module Properties -->
     <id>mohbilling</id>
     <name>MoH Billing Module</name>
-    <version>2.2.7-SNAPSHOT</version>
+    <version>2.2.8-SNAPSHOT</version>
     <package>org.openmrs.module.@MODULE_ID@</package>
     <author>MoH Rwanda</author>
     <description>
@@ -517,6 +517,42 @@
             Comma-separated insurance IDs never materialized by Bill Report ETL, even when listed in
             mohbilling.billReportEtl.insuranceIds. Changing this value triggers a full ETL rebuild.
             Insurance Report ETL ignores this property.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.etl.rematerialize.globalBillIds</property>
+        <defaultValue></defaultValue>
+        <description>
+            Comma-separated moh_bill_global_bill.global_bill_id values for one-shot Insurance Report ETL
+            rematerialize via scheduler task mohbilling.etl.rematerialize.task. Leave empty when unused.
+            Cleared after a successful run when mohbilling.etl.rematerialize.clearAfterRun is true.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.etl.rematerialize.admissionIds</property>
+        <defaultValue></defaultValue>
+        <description>
+            Comma-separated moh_bill_admission.admission_id values for one-shot Bill Report ETL rematerialize
+            via scheduler task mohbilling.etl.rematerialize.task. Leave empty to rematerialize global bills only.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.etl.rematerialize.status</property>
+        <defaultValue></defaultValue>
+        <description>
+            Last status message from mohbilling.etl.rematerialize.task (read-only for operators).
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.etl.rematerialize.clearAfterRun</property>
+        <defaultValue>true</defaultValue>
+        <description>
+            When true (default), clear rematerialize ID lists after a fully successful run so the task
+            does not reprocess the same IDs if started again.
         </description>
     </globalProperty>
 
