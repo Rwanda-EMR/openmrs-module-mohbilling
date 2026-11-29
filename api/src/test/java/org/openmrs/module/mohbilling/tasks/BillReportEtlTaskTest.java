@@ -171,4 +171,46 @@ public class BillReportEtlTaskTest {
 		Assert.assertEquals(3, loaded);
 		Assert.assertEquals(Collections.singletonList(Integer.valueOf(10)), refreshed);
 	}
+
+	@Test
+	public void refreshAdmissionsWithItemsCreatedOnOrAfter_shouldContinueWhenOneAdmissionFails() {
+		Calendar calendar = Calendar.getInstance();
+		calendar.set(2026, Calendar.AUGUST, 1, 0, 0, 0);
+		calendar.set(Calendar.MILLISECOND, 0);
+		Date startDate = calendar.getTime();
+
+		Admission broken = new Admission();
+		broken.setAdmissionId(11);
+		calendar.set(2026, Calendar.JULY, 10, 0, 0, 0);
+		broken.setAdmissionDate(calendar.getTime());
+
+		Admission ok = new Admission();
+		ok.setAdmissionId(12);
+		calendar.set(2026, Calendar.JULY, 20, 0, 0, 0);
+		ok.setAdmissionDate(calendar.getTime());
+
+		List<Integer> refreshed = new ArrayList<Integer>();
+		BillingService billingService = (BillingService) Proxy.newProxyInstance(
+				BillingService.class.getClassLoader(), new Class<?>[] { BillingService.class },
+				(proxy, method, args) -> {
+					if ("getAdmissionsByPatientServiceBillCreatedDate".equals(method.getName())) {
+						return Arrays.asList(broken, ok);
+					}
+					if ("refreshBillReportEtlForAdmission".equals(method.getName())) {
+						Integer admissionId = (Integer) args[0];
+						if (Integer.valueOf(11).equals(admissionId)) {
+							throw new RuntimeException(
+									"No row with the given identifier exists: BillableService#137692");
+						}
+						refreshed.add(admissionId);
+						return 5;
+					}
+					throw new UnsupportedOperationException(method.getName());
+				});
+
+		int loaded = BillReportEtlTask.refreshAdmissionsWithItemsCreatedOnOrAfter(billingService, startDate);
+
+		Assert.assertEquals(5, loaded);
+		Assert.assertEquals(Collections.singletonList(Integer.valueOf(12)), refreshed);
+	}
 }

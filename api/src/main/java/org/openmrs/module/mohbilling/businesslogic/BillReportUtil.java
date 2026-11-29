@@ -639,8 +639,8 @@ public final class BillReportUtil {
 		row.put("policy", policy);
 		row.put("patient", patient);
 		row.put("cardNumber", policy != null ? policy.getInsuranceCardNo() : null);
-		row.put("insuranceName",
-				policy != null && policy.getInsurance() != null ? policy.getInsurance().getName() : null);
+		Insurance displayInsurance = policy != null ? safeInsurance(policy.getInsurance()) : null;
+		row.put("insuranceName", displayInsurance != null ? displayInsurance.getName() : null);
 		row.put("globalBill", globalBill);
 		row.put("consommation", consommation);
 		row.put("billItem", item);
@@ -681,11 +681,7 @@ public final class BillReportUtil {
 		BigDecimal rssbPayment = null;
 		BigDecimal totalInvoice = null;
 		if (item != null) {
-			FacilityServicePrice fsp = null;
-			BillableService billable = item.getService();
-			if (billable != null) {
-				fsp = billable.getFacilityServicePrice();
-			}
+			FacilityServicePrice fsp = safeFacilityServicePrice(safeBillableService(item));
 			String[] nameAndCode = resolveProductNameAndCode(item, fsp);
 			productName = nameAndCode[0];
 			productCode = nameAndCode[1];
@@ -1003,15 +999,124 @@ public final class BillReportUtil {
 		if (isLaboratoryLabel(billItem.getHopService() != null ? billItem.getHopService().getName() : null)) {
 			return true;
 		}
-		if (billItem.getService() != null && billItem.getService().getServiceCategory() != null
-				&& isLaboratoryLabel(billItem.getService().getServiceCategory().getName())) {
-			return true;
+		try {
+			BillableService service = safeBillableService(billItem);
+			FacilityServicePrice fsp = safeFacilityServicePrice(service);
+			if (service != null && service.getServiceCategory() != null
+					&& isLaboratoryLabel(service.getServiceCategory().getName())) {
+				return true;
+			}
+			if (fsp != null && isLaboratoryLabel(fsp.getCategory())) {
+				return true;
+			}
 		}
-		if (billItem.getService() != null && billItem.getService().getFacilityServicePrice() != null
-				&& isLaboratoryLabel(billItem.getService().getFacilityServicePrice().getCategory())) {
-			return true;
+		catch (RuntimeException e) {
+			if (isMissingPersistentEntity(e)) {
+				log.warn("Bill Report: missing BillableService association while classifying lab item ("
+						+ rootMessage(e) + ")");
+				return false;
+			}
+			throw e;
 		}
 		return false;
+	}
+
+	/**
+	 * Resolves {@link PatientServiceBill#getService()} without aborting when the FK points at a
+	 * deleted {@code moh_bill_billable_service} row (Hibernate {@code ObjectNotFoundException} on
+	 * proxy init). Returns null for missing/orphan services so Bill Report ETL can skip lab/FSP
+	 * metadata and continue.
+	 */
+	static BillableService safeBillableService(PatientServiceBill item) {
+		if (item == null) {
+			return null;
+		}
+		try {
+			BillableService service = item.getService();
+			if (service == null) {
+				return null;
+			}
+			// Force proxy initialization here so ObjectNotFoundException is contained.
+			service.getServiceId();
+			return service;
+		}
+		catch (RuntimeException e) {
+			if (isMissingPersistentEntity(e)) {
+				log.warn("Bill Report: missing BillableService for patientServiceBillId="
+						+ item.getPatientServiceBillId() + " (" + rootMessage(e) + ")");
+				return null;
+			}
+			throw e;
+		}
+	}
+
+	/**
+	 * Initializes an {@link Insurance} proxy without aborting when the row was deleted
+	 * (e.g. Muhima {@code Insurance#46}). Returns null so ETL can continue with a zero rate /
+	 * blank insurance fields.
+	 */
+	static Insurance safeInsurance(Insurance insurance) {
+		if (insurance == null) {
+			return null;
+		}
+		try {
+			insurance.getInsuranceId();
+			return insurance;
+		}
+		catch (RuntimeException e) {
+			if (isMissingPersistentEntity(e)) {
+				log.warn("Bill Report: missing Insurance (" + rootMessage(e) + ")");
+				return null;
+			}
+			throw e;
+		}
+	}
+
+	/**
+	 * Safe {@link BillableService#getFacilityServicePrice()} when the FSP row was deleted.
+	 */
+	static FacilityServicePrice safeFacilityServicePrice(BillableService service) {
+		if (service == null) {
+			return null;
+		}
+		try {
+			FacilityServicePrice fsp = service.getFacilityServicePrice();
+			if (fsp == null) {
+				return null;
+			}
+			fsp.getFacilityServicePriceId();
+			return fsp;
+		}
+		catch (RuntimeException e) {
+			if (isMissingPersistentEntity(e)) {
+				log.warn("Bill Report: missing FacilityServicePrice for billableServiceId="
+						+ service.getServiceId() + " (" + rootMessage(e) + ")");
+				return null;
+			}
+			throw e;
+		}
+	}
+
+	private static boolean isMissingPersistentEntity(Throwable e) {
+		for (Throwable t = e; t != null; t = t.getCause()) {
+			String name = t.getClass().getName();
+			if (name.endsWith("ObjectNotFoundException") || name.endsWith("EntityNotFoundException")) {
+				return true;
+			}
+			String message = t.getMessage();
+			if (message != null && message.contains("No row with the given identifier exists")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String rootMessage(Throwable e) {
+		Throwable t = e;
+		while (t.getCause() != null && t.getCause() != t) {
+			t = t.getCause();
+		}
+		return t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
 	}
 
 	private static boolean isLaboratoryLabel(String label) {
@@ -1044,10 +1149,9 @@ public final class BillReportUtil {
 				return false;
 			}
 			Integer conceptId = null;
-			if (billItem != null && billItem.getService() != null
-					&& billItem.getService().getFacilityServicePrice() != null
-					&& billItem.getService().getFacilityServicePrice().getConcept() != null) {
-				conceptId = billItem.getService().getFacilityServicePrice().getConcept().getConceptId();
+			FacilityServicePrice fsp = safeFacilityServicePrice(safeBillableService(billItem));
+			if (fsp != null && fsp.getConcept() != null) {
+				conceptId = fsp.getConcept().getConceptId();
 			}
 			if (patientId == null || conceptId == null) {
 				return false;
@@ -1134,8 +1238,11 @@ public final class BillReportUtil {
 			return false;
 		}
 		Integer itemType = item.getItemType();
-		if (itemType == null && item.getService() != null && item.getService().getFacilityServicePrice() != null) {
-			itemType = item.getService().getFacilityServicePrice().getItemType();
+		if (itemType == null) {
+			FacilityServicePrice fsp = safeFacilityServicePrice(safeBillableService(item));
+			if (fsp != null) {
+				itemType = fsp.getItemType();
+			}
 		}
 		return Integer.valueOf(2).equals(itemType);
 	}
@@ -2205,9 +2312,20 @@ public final class BillReportUtil {
 		if (item != null && item.getHopService() != null && isRpmCatalogLabel(item.getHopService().getName())) {
 			return true;
 		}
-		if (item != null && item.getService() != null && item.getService().getServiceCategory() != null
-				&& isRpmCatalogLabel(item.getService().getServiceCategory().getName())) {
-			return true;
+		try {
+			BillableService service = safeBillableService(item);
+			if (service != null && service.getServiceCategory() != null
+					&& isRpmCatalogLabel(service.getServiceCategory().getName())) {
+				return true;
+			}
+		}
+		catch (RuntimeException e) {
+			if (isMissingPersistentEntity(e)) {
+				log.warn("Bill Report: missing BillableService association while resolving RPM catalog ("
+						+ rootMessage(e) + ")");
+				return false;
+			}
+			throw e;
 		}
 		return false;
 	}
@@ -2670,13 +2788,14 @@ public final class BillReportUtil {
 	}
 
 	static Insurance resolveReportInsurance(Admission admission, GlobalBill globalBill) {
-		if (globalBill != null && globalBill.getInsurance() != null) {
-			return globalBill.getInsurance();
+		Insurance insurance = null;
+		if (globalBill != null) {
+			insurance = safeInsurance(globalBill.getInsurance());
 		}
-		if (admission != null && admission.getInsurancePolicy() != null) {
-			return admission.getInsurancePolicy().getInsurance();
+		if (insurance == null && admission != null && admission.getInsurancePolicy() != null) {
+			insurance = safeInsurance(admission.getInsurancePolicy().getInsurance());
 		}
-		return null;
+		return insurance;
 	}
 
 	private static BillReportItem toReportItem(int sequence, Admission admission, GlobalBill globalBill,
@@ -2750,11 +2869,7 @@ public final class BillReportUtil {
 		// Report/ETL only: clamp out-of-month item dates to last day of report admission month.
 		row.setItemDate(clampItemDateToAdmissionMonth(resolveItemDate(item), reportAdmission));
 
-		FacilityServicePrice fsp = null;
-		BillableService billable = item.getService();
-		if (billable != null) {
-			fsp = billable.getFacilityServicePrice();
-		}
+		FacilityServicePrice fsp = safeFacilityServicePrice(safeBillableService(item));
 		String[] nameAndCode = resolveProductNameAndCode(item, fsp);
 		row.setProductName(nameAndCode[0]);
 		row.setProductCode(nameAndCode[1]);
@@ -2790,20 +2905,24 @@ public final class BillReportUtil {
 	}
 
 	private static BigDecimal resolveInsuranceRatePercent(Admission admission, GlobalBill globalBill) {
-		Insurance insurance = null;
-		if (globalBill != null && globalBill.getInsurance() != null) {
-			insurance = globalBill.getInsurance();
-		} else if (admission.getInsurancePolicy() != null) {
-			insurance = admission.getInsurancePolicy().getInsurance();
-		}
+		Insurance insurance = resolveReportInsurance(admission, globalBill);
 		if (insurance == null) {
 			return BigDecimal.ZERO;
 		}
-		InsuranceRate rate = insurance.getCurrentRate();
-		if (rate == null || rate.getRate() == null) {
-			return BigDecimal.ZERO;
+		try {
+			InsuranceRate rate = insurance.getCurrentRate();
+			if (rate == null || rate.getRate() == null) {
+				return BigDecimal.ZERO;
+			}
+			return BigDecimal.valueOf(rate.getRate().doubleValue());
 		}
-		return BigDecimal.valueOf(rate.getRate().doubleValue());
+		catch (RuntimeException e) {
+			if (isMissingPersistentEntity(e)) {
+				log.warn("Bill Report: missing Insurance rate data (" + rootMessage(e) + ")");
+				return BigDecimal.ZERO;
+			}
+			throw e;
+		}
 	}
 
 	private static Location resolveReportLocation() {

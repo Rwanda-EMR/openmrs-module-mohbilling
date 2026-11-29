@@ -9,9 +9,11 @@ import org.openmrs.Visit;
 import org.openmrs.api.APIException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.mohbilling.model.Admission;
+import org.openmrs.module.mohbilling.model.GlobalBill;
 import org.openmrs.module.mohbilling.model.InsurancePolicy;
 import org.openmrs.module.mohbilling.service.BillingService;
 
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -44,6 +46,38 @@ public class AdmissionUtil {
 		return getService().saveAdmission(admission);
 		
 	}
+
+	/**
+	 * When a bill/items move onto another GlobalBill, copy the source admission date onto the
+	 * target admission so Bill Report (admission-month) stays with the original encounter period.
+	 * Item created_date is left unchanged by callers. No-op when GBs are missing, identical, or
+	 * the source date is null.
+	 *
+	 * @return true when the target admission date was updated and saved
+	 */
+	public static boolean alignTargetAdmissionDateToSource(GlobalBill sourceGlobalBill,
+			GlobalBill targetGlobalBill) {
+		if (sourceGlobalBill == null || targetGlobalBill == null
+				|| sourceGlobalBill.getGlobalBillId() == null
+				|| targetGlobalBill.getGlobalBillId() == null
+				|| sourceGlobalBill.getGlobalBillId().equals(targetGlobalBill.getGlobalBillId())) {
+			return false;
+		}
+		Admission sourceAdmission = sourceGlobalBill.getAdmission();
+		Admission targetAdmission = targetGlobalBill.getAdmission();
+		if (sourceAdmission == null || targetAdmission == null || sourceAdmission.getAdmissionDate() == null) {
+			return false;
+		}
+		Date sourceDate = sourceAdmission.getAdmissionDate();
+		Date targetDate = targetAdmission.getAdmissionDate();
+		if (targetDate != null && targetDate.equals(sourceDate)) {
+			return false;
+		}
+		targetAdmission.setAdmissionDate(sourceDate);
+		savePatientAdmission(targetAdmission);
+		return true;
+	}
+
 	public static List<Admission> getPatientAdmissionsByInsurancePolicy(InsurancePolicy ip){
 		
 		return getService().getAdmissionsListByInsurancePolicy(ip);

@@ -6,6 +6,7 @@ import org.openmrs.PersonAttribute;
 import org.openmrs.PersonAttributeType;
 import org.openmrs.User;
 import org.openmrs.api.context.Context;
+import org.openmrs.module.mohbilling.businesslogic.AdmissionUtil;
 import org.openmrs.module.mohbilling.businesslogic.BillPaymentUtil;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
 import org.openmrs.module.mohbilling.businesslogic.ConsommationUtil;
@@ -483,6 +484,10 @@ public class MohBillingPatientBillPaymentFormController extends
 					serviceBill.setUnitPrice(transferredService.getMaximaToPay());
 				}
 
+				// Keep Bill Report attribution aligned with source: target open admission inherits
+				// the source admission date (item created_date is intentionally unchanged).
+				AdmissionUtil.alignTargetAdmissionDateToSource(oldGb, gb);
+
 				consommation.setBeneficiary(newBeneficiary);
 				consommation.setGlobalBill(gb);
 				consommation.setPatientBill(pb);
@@ -581,6 +586,7 @@ public class MohBillingPatientBillPaymentFormController extends
 			//System.out.println("checkedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd: "+psb.getService().getFacilityServicePrice().getName() );
 			Consommation noneCons=ConsommationUtil.getConsommation(lastNoneCons);
 			System.out.println("Consommantion Newwwwwwwwwwwwwwwwwwwwwwwwwwwwwww: "+noneCons.getConsommationId());
+			AdmissionUtil.alignTargetAdmissionDateToSource(oldCons.getGlobalBill(), noneCons.getGlobalBill());
 			psb.setConsommation(ConsommationUtil.getConsommation(lastNoneCons));
 			PatientBill nonePAtientBill = noneCons.getPatientBill();
 			System.out.println("Before Update Patient Bill: "+nonePAtientBill.getAmount());

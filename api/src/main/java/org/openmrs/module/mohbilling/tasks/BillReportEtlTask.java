@@ -128,6 +128,7 @@ public class BillReportEtlTask extends AbstractTask {
 		}
 		int totalLoaded = 0;
 		int considered = 0;
+		int failed = 0;
 		for (Admission admission : admissions) {
 			if (admission == null || admission.getAdmissionId() == null) {
 				continue;
@@ -137,10 +138,17 @@ public class BillReportEtlTask extends AbstractTask {
 				continue;
 			}
 			considered++;
-			totalLoaded += billingService.refreshBillReportEtlForAdmission(admission.getAdmissionId());
+			try {
+				totalLoaded += billingService.refreshBillReportEtlForAdmission(admission.getAdmissionId());
+			}
+			catch (Exception e) {
+				failed++;
+				log.error("Bill report ETL late-created refresh failed for admissionId="
+						+ admission.getAdmissionId(), e);
+			}
 		}
 		log.info("Bill report ETL pre-floor admissions with late-created items: considered=" + considered
-				+ ", loaded=" + totalLoaded);
+				+ ", loaded=" + totalLoaded + ", failed=" + failed);
 		return totalLoaded;
 	}
 
