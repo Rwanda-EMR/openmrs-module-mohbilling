@@ -1,5 +1,9 @@
 # MoH Billing Module
 
+## Operations
+
+- [IT guide: rematerialize selected Global Bills](docs/IT_Rematerialize_Global_Bills_Guide.docx) ([markdown](docs/IT-rematerialize-global-bills.md)) — one-shot Insurance Report ETL refresh by Global Bill ID (no Tomcat restart).
+
 ### [Github Actions](https://github.com/features/actions)
 
 For the RwandaEMR project, we have begun to establish the use of Github Actions for CI automation.  

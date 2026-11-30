@@ -174,6 +174,28 @@ public class BillingConstants {
 			"mohbilling.billReportEtl.excludedInsuranceIds";
 	public static final String GLOBAL_PROPERTY_BILL_REPORT_ETL_LOADED_VERSION =
 			"mohbilling.billReportEtl.loadedVersion";
+	/**
+	 * Comma-separated admission IDs for one-shot {@code RematerializeReportEtlTask} (Bill Report ETL).
+	 * Cleared after a successful run when {@link #GLOBAL_PROPERTY_ETL_REMATERIALIZE_CLEAR_AFTER_RUN}
+	 * is true/empty.
+	 */
+	public static final String GLOBAL_PROPERTY_ETL_REMATERIALIZE_ADMISSION_IDS =
+			"mohbilling.etl.rematerialize.admissionIds";
+	/**
+	 * Comma-separated global bill IDs for one-shot {@code RematerializeReportEtlTask}
+	 * (Insurance Report ETL).
+	 */
+	public static final String GLOBAL_PROPERTY_ETL_REMATERIALIZE_GLOBAL_BILL_IDS =
+			"mohbilling.etl.rematerialize.globalBillIds";
+	/** Last run status / result from {@code RematerializeReportEtlTask}. */
+	public static final String GLOBAL_PROPERTY_ETL_REMATERIALIZE_STATUS =
+			"mohbilling.etl.rematerialize.status";
+	/**
+	 * When true/empty (default), clear the rematerialize ID lists after a successful run so the
+	 * scheduled task does not repeat the same IDs.
+	 */
+	public static final String GLOBAL_PROPERTY_ETL_REMATERIALIZE_CLEAR_AFTER_RUN =
+			"mohbilling.etl.rematerialize.clearAfterRun";
 	public static final String GLOBAL_PROPERTY_GLOBAL_BILL_PAGE_SIZE = "mohbilling.globalbill.pagesize";
 	public static final String GLOBAL_PROPERTY_PHONENUMBER_PERSONAL_ATTRIBUTE = "mohbilling.irembopay.phone_attribute";
 	public static final String GLOBAL_PROPERTY_IREMBO_AUTO_PHONE_NUMBER = "mohbilling.irembopay.auto_phone_number";

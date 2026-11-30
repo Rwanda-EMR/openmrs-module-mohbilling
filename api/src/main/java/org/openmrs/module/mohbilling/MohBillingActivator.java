@@ -24,6 +24,7 @@ import org.openmrs.module.mohbilling.tasks.CashierReportEtlTask;
 import org.openmrs.module.mohbilling.tasks.InsuranceReportEtlTask;
 import org.openmrs.module.mohbilling.tasks.IremboReconciliationTask;
 import org.openmrs.module.mohbilling.tasks.RefreshApprovalRequiredProductsTask;
+import org.openmrs.module.mohbilling.tasks.RematerializeReportEtlTask;
 import org.openmrs.module.mohbilling.irembo.util.IremboPayLogUtil;
 import org.openmrs.scheduler.SchedulerException;
 import org.openmrs.scheduler.SchedulerService;
@@ -51,6 +52,9 @@ public class MohBillingActivator extends BaseModuleActivator {
 	private static final String BILL_REPORT_ETL_TASK_NAME = "mohbilling.bill.report.etl.task";
 	private static final long DEFAULT_BILL_REPORT_ETL_INTERVAL_SECONDS = 43200L;
 	private static final String DEFAULT_BILL_REPORT_ETL_START_TIME = "05:00";
+	/** One-shot rematerialize by IDs; never auto-started — IT starts it from the scheduler UI. */
+	private static final String REMATERIALIZE_ETL_TASK_NAME = "mohbilling.etl.rematerialize.task";
+	private static final long REMATERIALIZE_ETL_PLACEHOLDER_INTERVAL_SECONDS = 86400L;
 
 	protected Log log = LogFactory.getLog(this.getClass());
 
@@ -65,6 +69,7 @@ public class MohBillingActivator extends BaseModuleActivator {
 		scheduleInsuranceReportEtlTask();
 		scheduleCashierReportEtlTask();
 		scheduleBillReportEtlTask();
+		registerRematerializeReportEtlTask();
 		log.info("MoH-Billing Module started");
 	}
 
@@ -78,6 +83,7 @@ public class MohBillingActivator extends BaseModuleActivator {
 		shutdownInsuranceReportEtlTask();
 		shutdownCashierReportEtlTask();
 		shutdownBillReportEtlTask();
+		shutdownRematerializeReportEtlTask();
 		log.info("MoH-Billing Module stopped");
 	}
 
@@ -403,6 +409,50 @@ public class MohBillingActivator extends BaseModuleActivator {
 			}
 		} catch (SchedulerException e) {
 			log.error("Failed to stop bill report ETL task cleanly", e);
+		}
+	}
+
+	/**
+	 * Registers the one-shot rematerialize task so it appears under Administration → Scheduler.
+	 * Does not start it; ITs set global-property ID lists then Start the task manually.
+	 */
+	private void registerRematerializeReportEtlTask() {
+		try {
+			SchedulerService schedulerService = Context.getSchedulerService();
+			TaskDefinition task = schedulerService.getTaskByName(REMATERIALIZE_ETL_TASK_NAME);
+			if (task == null) {
+				task = new TaskDefinition();
+				task.setName(REMATERIALIZE_ETL_TASK_NAME);
+			}
+			task.setDescription(
+					"One-shot rematerialize of selected Bill Report admissions and/or Insurance Report global bills "
+							+ "(IDs from mohbilling.etl.rematerialize.* global properties). Start manually only.");
+			task.setTaskClass(RematerializeReportEtlTask.class.getName());
+			task.setStartTime(new Date());
+			task.setRepeatInterval(REMATERIALIZE_ETL_PLACEHOLDER_INTERVAL_SECONDS);
+			task.setStartOnStartup(false);
+			task.setStarted(false);
+			saveAndReloadTaskDefinition(schedulerService, task);
+			try {
+				schedulerService.shutdownTask(task);
+			} catch (SchedulerException ignored) {
+				// Not running is the expected state.
+			}
+			log.info("Registered rematerialize ETL task (manual start only).");
+		} catch (Exception e) {
+			log.error("Failed to register rematerialize ETL task", e);
+		}
+	}
+
+	private void shutdownRematerializeReportEtlTask() {
+		try {
+			TaskDefinition task = Context.getSchedulerService().getTaskByName(REMATERIALIZE_ETL_TASK_NAME);
+			if (task != null) {
+				Context.getSchedulerService().shutdownTask(task);
+				log.info("Stopped rematerialize ETL task.");
+			}
+		} catch (SchedulerException e) {
+			log.error("Failed to stop rematerialize ETL task cleanly", e);
 		}
 	}
 
