@@ -54,7 +54,8 @@ public class MohBillingActivator extends BaseModuleActivator {
 	private static final String DEFAULT_BILL_REPORT_ETL_START_TIME = "05:00";
 	/** One-shot rematerialize by IDs; never auto-started — IT starts it from the scheduler UI. */
 	private static final String REMATERIALIZE_ETL_TASK_NAME = "mohbilling.etl.rematerialize.task";
-	private static final long REMATERIALIZE_ETL_PLACEHOLDER_INTERVAL_SECONDS = 86400L;
+	/** 0 = OpenMRS runs once and does not reschedule (true one-shot). */
+	private static final long REMATERIALIZE_ETL_REPEAT_INTERVAL_SECONDS = 0L;
 
 	protected Log log = LogFactory.getLog(this.getClass());
 
@@ -429,7 +430,7 @@ public class MohBillingActivator extends BaseModuleActivator {
 							+ "(IDs from mohbilling.etl.rematerialize.* global properties). Start manually only.");
 			task.setTaskClass(RematerializeReportEtlTask.class.getName());
 			task.setStartTime(new Date());
-			task.setRepeatInterval(REMATERIALIZE_ETL_PLACEHOLDER_INTERVAL_SECONDS);
+			task.setRepeatInterval(REMATERIALIZE_ETL_REPEAT_INTERVAL_SECONDS);
 			task.setStartOnStartup(false);
 			task.setStarted(false);
 			saveAndReloadTaskDefinition(schedulerService, task);
@@ -438,7 +439,7 @@ public class MohBillingActivator extends BaseModuleActivator {
 			} catch (SchedulerException ignored) {
 				// Not running is the expected state.
 			}
-			log.info("Registered rematerialize ETL task (manual start only).");
+			log.info("Registered rematerialize ETL task (manual Start, repeatInterval=0 one-shot).");
 		} catch (Exception e) {
 			log.error("Failed to register rematerialize ETL task", e);
 		}

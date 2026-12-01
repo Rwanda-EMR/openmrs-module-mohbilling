@@ -20,6 +20,9 @@ public class BillInsuranceReconciliationSqlTest {
 		Assert.assertTrue(sql.contains("Missing from Insurance Report (not closed)"));
 		Assert.assertTrue(sql.contains("Missing from Bill Report"));
 		Assert.assertTrue(sql.contains(":excludedInsuranceName"));
+		Assert.assertTrue(sql.contains("admission_id"));
+		Assert.assertTrue(sql.contains("COALESCE(gb.admission_id, bill.admission_id) AS admission_id"));
+		Assert.assertTrue(sql.contains("gb.admission_id AS admission_id"));
 		Assert.assertFalse(sql.contains("insurance_id ="));
 		Assert.assertFalse(sql.contains("insurance_category"));
 	}

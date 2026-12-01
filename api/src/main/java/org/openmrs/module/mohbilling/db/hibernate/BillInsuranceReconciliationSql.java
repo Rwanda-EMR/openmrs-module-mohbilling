@@ -14,11 +14,13 @@ final class BillInsuranceReconciliationSql {
 	/**
 	 * Bills present in one report ETL but not the other for the same admission-date window.
 	 * Column {@code appears_in} is {@code Bill Report} or {@code Insurance Report}.
+	 * Includes {@code admission_id} for one-shot rematerialize
+	 * ({@code mohbilling.etl.rematerialize.admissionIds} / {@code globalBillIds}).
 	 * Bind {@code :excludedInsuranceName} from {@code rwandaemr.autoCreateInsuranceType}
 	 * (empty string = no exclusion).
 	 */
 	static String reconciliationSql() {
-		return "SELECT appears_in, reason, global_bill_id, voucher_id, admission_date, closing_date, "
+		return "SELECT appears_in, reason, global_bill_id, admission_id, voucher_id, admission_date, closing_date, "
 				+ "patient_names, patient_id, card_number, insurance_name, total_amount "
 				+ "FROM ("
 				+ onlyInBillReportSql()
@@ -40,6 +42,7 @@ final class BillInsuranceReconciliationSql {
 				+ "THEN 'Missing from Insurance Report (not closed)' "
 				+ "ELSE 'Missing from Insurance Report' END AS reason, "
 				+ "bill.global_bill_id AS global_bill_id, "
+				+ "COALESCE(gb.admission_id, bill.admission_id) AS admission_id, "
 				+ "bill.voucher_id AS voucher_id, "
 				+ "bill.admission_date AS admission_date, "
 				+ "COALESCE(gb.closing_date, bill.discharge_date) AS closing_date, "
@@ -50,6 +53,7 @@ final class BillInsuranceReconciliationSql {
 				+ "bill.total_amount AS total_amount "
 				+ "FROM ("
 				+ "SELECT global_bill_id, "
+				+ "MAX(admission_id) AS admission_id, "
 				+ "MAX(voucher_id) AS voucher_id, "
 				+ "MIN(admission_date) AS admission_date, "
 				+ "MAX(discharge_date) AS discharge_date, "
@@ -75,6 +79,7 @@ final class BillInsuranceReconciliationSql {
 		return "SELECT 'Insurance Report' AS appears_in, "
 				+ "'Missing from Bill Report' AS reason, "
 				+ "ins.global_bill_id AS global_bill_id, "
+				+ "gb.admission_id AS admission_id, "
 				+ "ins.global_bill_identifier AS voucher_id, "
 				+ "ins.admission_date AS admission_date, "
 				+ "ins.closing_date AS closing_date, "
@@ -84,6 +89,7 @@ final class BillInsuranceReconciliationSql {
 				+ "ins.insurance_name AS insurance_name, "
 				+ "ins.total_100 AS total_amount "
 				+ "FROM " + INSURANCE_ETL + " ins "
+				+ "LEFT JOIN moh_bill_global_bill gb ON gb.global_bill_id = ins.global_bill_id "
 				+ "LEFT JOIN ("
 				+ "SELECT DISTINCT global_bill_id FROM " + BILL_ETL + " "
 				+ "WHERE admission_date >= :startDate AND admission_date <= :endDate "

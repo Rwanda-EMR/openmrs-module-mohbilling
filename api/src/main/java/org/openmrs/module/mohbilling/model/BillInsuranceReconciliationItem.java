@@ -17,6 +17,8 @@ public class BillInsuranceReconciliationItem {
 	private String appearsIn;
 	private String reason;
 	private Integer globalBillId;
+	/** Source admission for one-shot Bill Report rematerialize ({@code mohbilling.etl.rematerialize.admissionIds}). */
+	private Integer admissionId;
 	private String voucherId;
 	private Date admissionDate;
 	private Date closingDate;
@@ -56,6 +58,14 @@ public class BillInsuranceReconciliationItem {
 
 	public void setGlobalBillId(Integer globalBillId) {
 		this.globalBillId = globalBillId;
+	}
+
+	public Integer getAdmissionId() {
+		return admissionId;
+	}
+
+	public void setAdmissionId(Integer admissionId) {
+		this.admissionId = admissionId;
 	}
 
 	public String getVoucherId() {

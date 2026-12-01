@@ -2152,6 +2152,7 @@ public class HibernateBillingDAO implements BillingDAO {
         item.setAppearsIn(getString(row, "appears_in"));
         item.setReason(getString(row, "reason"));
         item.setGlobalBillId(getInt(row, "global_bill_id"));
+        item.setAdmissionId(getInt(row, "admission_id"));
         item.setVoucherId(getString(row, "voucher_id"));
         item.setAdmissionDate(asDate(row.get("admission_date")));
         item.setClosingDate(asDate(row.get("closing_date")));

@@ -27,6 +27,7 @@ final class BillInsuranceReconciliationXlsxWriter {
 			"Reason",
 			"Voucher ID",
 			"Global Bill ID",
+			"Admission ID",
 			"Admission Date",
 			"Closing / Discharge Date",
 			"Patient",
@@ -93,13 +94,15 @@ final class BillInsuranceReconciliationXlsxWriter {
 		writeTextCell(writer, 3, rowNumber, item.getVoucherId(), true);
 		writeTextCell(writer, 4, rowNumber,
 				item.getGlobalBillId() != null ? item.getGlobalBillId().toString() : "", true);
-		writeTextCell(writer, 5, rowNumber, FileExporter.formatDate(dayFormat, item.getAdmissionDate()), false);
-		writeTextCell(writer, 6, rowNumber, FileExporter.formatDate(dayFormat, item.getClosingDate()), false);
-		writeTextCell(writer, 7, rowNumber, item.getPatientNames(), false);
-		writeTextCell(writer, 8, rowNumber, item.getPatientId(), true);
-		writeTextCell(writer, 9, rowNumber, item.getCardNumber(), true);
-		writeTextCell(writer, 10, rowNumber, item.getInsuranceName(), false);
-		writeNumberCell(writer, 11, rowNumber, decimalValue(item.getTotalAmount()));
+		writeTextCell(writer, 5, rowNumber,
+				item.getAdmissionId() != null ? item.getAdmissionId().toString() : "", true);
+		writeTextCell(writer, 6, rowNumber, FileExporter.formatDate(dayFormat, item.getAdmissionDate()), false);
+		writeTextCell(writer, 7, rowNumber, FileExporter.formatDate(dayFormat, item.getClosingDate()), false);
+		writeTextCell(writer, 8, rowNumber, item.getPatientNames(), false);
+		writeTextCell(writer, 9, rowNumber, item.getPatientId(), true);
+		writeTextCell(writer, 10, rowNumber, item.getCardNumber(), true);
+		writeTextCell(writer, 11, rowNumber, item.getInsuranceName(), false);
+		writeNumberCell(writer, 12, rowNumber, decimalValue(item.getTotalAmount()));
 		writer.write("</row>");
 	}
 

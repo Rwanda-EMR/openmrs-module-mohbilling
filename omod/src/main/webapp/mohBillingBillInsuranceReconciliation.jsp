@@ -42,6 +42,7 @@
 		<li>Both reports read ETL caches. If results look stale, run/wait for Bill Report ETL and Insurance Report ETL.</li>
 		<li>Bill Report may exclude admissions before its configured ETL start date.</li>
 		<li>Bills for the insurance named in <code>rwandaemr.autoCreateInsuranceType</code> (often private / NONE) are excluded, because that insurance usually has no Insurance Report rows.</li>
+		<li>Use <b>Admission ID</b> with <code>mohbilling.etl.rematerialize.admissionIds</code> (Bill Report) and <b>Global Bill ID</b> with <code>mohbilling.etl.rematerialize.globalBillIds</code> (Insurance Report), then Start scheduler task <code>mohbilling.etl.rematerialize.task</code> once.</li>
 	</ul>
 </div>
 
@@ -82,6 +83,7 @@ ${resultMsg}
 			<th class="columnHeader">Reason</th>
 			<th class="columnHeader">Voucher ID</th>
 			<th class="columnHeader">Global Bill ID</th>
+			<th class="columnHeader">Admission ID</th>
 			<th class="columnHeader">Admission Date</th>
 			<th class="columnHeader">Closing / Discharge Date</th>
 			<th class="columnHeader">Patient</th>
@@ -97,6 +99,7 @@ ${resultMsg}
 				<td class="rowValue ${(status.count%2!=0)?'even':''}">${row.reason}</td>
 				<td class="rowValue ${(status.count%2!=0)?'even':''}">${row.voucherId}</td>
 				<td class="rowValue ${(status.count%2!=0)?'even':''}">${row.globalBillId}</td>
+				<td class="rowValue ${(status.count%2!=0)?'even':''}">${row.admissionId}</td>
 				<td class="rowValue ${(status.count%2!=0)?'even':''}">
 					<fmt:formatDate pattern="dd/MM/yyyy HH:mm" value="${row.admissionDate}" />
 				</td>
@@ -112,7 +115,7 @@ ${resultMsg}
 		</c:forEach>
 		<c:if test="${empty rows}">
 			<tr>
-				<td colspan="12" class="rowValue">No discrepancies found for this date range.</td>
+				<td colspan="13" class="rowValue">No discrepancies found for this date range.</td>
 			</tr>
 		</c:if>
 	</table>
