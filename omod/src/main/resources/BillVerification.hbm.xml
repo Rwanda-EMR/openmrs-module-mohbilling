@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE hibernate-mapping PUBLIC
+ "-//Hibernate/Hibernate Mapping DTD 3.0//EN"
+ "http://hibernate.sourceforge.net/hibernate-mapping-3.0.dtd">
+
+<!-- The verification of global bills by the facility and the insurer -->
+<hibernate-mapping package="org.openmrs.module.mohbilling.model">
+
+	<class name="BillVerificationReason" table="moh_bill_verification_reason">
+		<id name="reasonId" type="java.lang.Integer" column="reason_id">
+			<generator class="native"/>
+		</id>
+		<property name="uuid" type="java.lang.String" column="uuid" length="38" not-null="true" unique="true"/>
+		<property name="type" column="reason_type" length="20" not-null="true">
+			<type name="org.hibernate.type.EnumType">
+				<param name="enumClass">org.openmrs.module.mohbilling.model.BillVerificationReason$Type</param>
+				<param name="useNamed">true</param>
+			</type>
+		</property>
+		<property name="name" type="java.lang.String" column="name" length="255" not-null="true"/>
+		<property name="description" type="java.lang.String" column="description" length="1024"/>
+		<many-to-one name="creator" class="org.openmrs.User" column="creator" not-null="true"/>
+		<property name="dateCreated" type="java.util.Date" column="date_created" not-null="true"/>
+		<many-to-one name="changedBy" class="org.openmrs.User" column="changed_by"/>
+		<property name="dateChanged" type="java.util.Date" column="date_changed"/>
+		<property name="retired" type="java.lang.Boolean" column="retired" not-null="true"/>
+		<many-to-one name="retiredBy" class="org.openmrs.User" column="retired_by"/>
+		<property name="dateRetired" type="java.util.Date" column="date_retired"/>
+		<property name="retireReason" type="java.lang.String" column="retire_reason" length="255"/>
+	</class>
+
+	<class name="BillVerification" table="moh_bill_verification">
+		<id name="billVerificationId" type="java.lang.Integer" column="bill_verification_id">
+			<generator class="native"/>
+		</id>
+		<property name="uuid" type="java.lang.String" column="uuid" length="38" not-null="true" unique="true"/>
+		<property name="globalBillId" type="java.lang.Integer" column="global_bill_id" not-null="true" unique="true"/>
+		<property name="stage" column="stage" length="30" not-null="true">
+			<type name="org.hibernate.type.EnumType">
+				<param name="enumClass">org.openmrs.module.mohbilling.model.BillVerificationStage</param>
+				<param name="useNamed">true</param>
+			</type>
+		</property>
+		<many-to-one name="creator" class="org.openmrs.User" column="creator" not-null="true"/>
+		<property name="dateCreated" type="java.util.Date" column="date_created" not-null="true"/>
+		<many-to-one name="changedBy" class="org.openmrs.User" column="changed_by"/>
+		<property name="dateChanged" type="java.util.Date" column="date_changed"/>
+		<property name="voided" type="java.lang.Boolean" column="voided" not-null="true"/>
+		<many-to-one name="voidedBy" class="org.openmrs.User" column="voided_by"/>
+		<property name="dateVoided" type="java.util.Date" column="date_voided"/>
+		<property name="voidReason" type="java.lang.String" column="void_reason" length="255"/>
+	</class>
+
+	<class name="BillItemVerification" table="moh_bill_item_verification">
+		<id name="billItemVerificationId" type="java.lang.Integer" column="bill_item_verification_id">
+			<generator class="native"/>
+		</id>
+		<property name="uuid" type="java.lang.String" column="uuid" length="38" not-null="true" unique="true"/>
+		<property name="patientServiceBillId" type="java.lang.Integer" column="patient_service_bill_id" not-null="true" unique="true"/>
+		<property name="globalBillId" type="java.lang.Integer" column="global_bill_id" not-null="true"/>
+		<property name="status" column="status" length="30" not-null="true">
+			<type name="org.hibernate.type.EnumType">
+				<param name="enumClass">org.openmrs.module.mohbilling.model.BillItemVerificationStatus</param>
+				<param name="useNamed">true</param>
+			</type>
+		</property>
+		<many-to-one name="reason" class="BillVerificationReason" column="reason_id"/>
+		<property name="note" type="java.lang.String" column="note" length="1000"/>
+		<many-to-one name="creator" class="org.openmrs.User" column="creator" not-null="true"/>
+		<property name="dateCreated" type="java.util.Date" column="date_created" not-null="true"/>
+		<many-to-one name="changedBy" class="org.openmrs.User" column="changed_by"/>
+		<property name="dateChanged" type="java.util.Date" column="date_changed"/>
+		<property name="voided" type="java.lang.Boolean" column="voided" not-null="true"/>
+		<many-to-one name="voidedBy" class="org.openmrs.User" column="voided_by"/>
+		<property name="dateVoided" type="java.util.Date" column="date_voided"/>
+		<property name="voidReason" type="java.lang.String" column="void_reason" length="255"/>
+	</class>
+
+	<class name="BillVerificationEvent" table="moh_bill_verification_event">
+		<id name="billVerificationEventId" type="java.lang.Integer" column="bill_verification_event_id">
+			<generator class="native"/>
+		</id>
+		<property name="uuid" type="java.lang.String" column="uuid" length="38" not-null="true" unique="true"/>
+		<property name="globalBillId" type="java.lang.Integer" column="global_bill_id" not-null="true"/>
+		<property name="patientServiceBillId" type="java.lang.Integer" column="patient_service_bill_id"/>
+		<property name="status" type="java.lang.String" column="status" length="30" not-null="true"/>
+		<many-to-one name="reason" class="BillVerificationReason" column="reason_id"/>
+		<property name="note" type="java.lang.String" column="note" length="1000"/>
+		<many-to-one name="creator" class="org.openmrs.User" column="creator" not-null="true"/>
+		<property name="dateCreated" type="java.util.Date" column="date_created" not-null="true"/>
+		<many-to-one name="changedBy" class="org.openmrs.User" column="changed_by"/>
+		<property name="dateChanged" type="java.util.Date" column="date_changed"/>
+		<property name="voided" type="java.lang.Boolean" column="voided" not-null="true"/>
+		<many-to-one name="voidedBy" class="org.openmrs.User" column="voided_by"/>
+		<property name="dateVoided" type="java.util.Date" column="date_voided"/>
+		<property name="voidReason" type="java.lang.String" column="void_reason" length="255"/>
+	</class>
+
+</hibernate-mapping>
