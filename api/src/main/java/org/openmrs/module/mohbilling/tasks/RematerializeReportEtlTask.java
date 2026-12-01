@@ -7,6 +7,7 @@ import org.openmrs.api.AdministrationService;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
 import org.openmrs.module.mohbilling.service.BillingService;
+import org.openmrs.scheduler.TaskDefinition;
 import org.openmrs.scheduler.tasks.AbstractTask;
 
 import java.text.ParseException;
@@ -22,6 +23,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * One-shot rematerialization of selected Bill Report admissions and/or Insurance Report global
  * bills. Configure IDs via global properties, then Start this task from the OpenMRS scheduler
  * (no module reload / Tomcat restart required once this class is already deployed).
+ * <p>
+ * After each run (success, idle, or failure) the task stops itself in the scheduler so it does not
+ * keep repeating. Watch Tomcat logs for lines starting with {@code RematerializeReportEtlTask:}.
  * <p>
  * Global properties:
  * <ul>
@@ -40,25 +44,36 @@ public class RematerializeReportEtlTask extends AbstractTask {
 	@Override
 	public void execute() {
 		if (!RUNNING.compareAndSet(false, true)) {
+			log.warn("RematerializeReportEtlTask: SKIPPED already running (concurrent Start ignored)");
 			status("SKIPPED already running");
 			return;
 		}
+		boolean stopScheduler = true;
+		long startedMs = System.currentTimeMillis();
 		try {
 			AdministrationService admin = Context.getAdministrationService();
 			BillingService billing = Context.getService(BillingService.class);
 
-			List<Integer> admissionIds = parseIds(admin.getGlobalProperty(
-					BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_ADMISSION_IDS, ""));
-			List<Integer> globalBillIds = parseIds(admin.getGlobalProperty(
-					BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_GLOBAL_BILL_IDS, ""));
+			String rawAdmissions = admin.getGlobalProperty(
+					BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_ADMISSION_IDS, "");
+			String rawGlobalBills = admin.getGlobalProperty(
+					BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_GLOBAL_BILL_IDS, "");
+			List<Integer> admissionIds = parseIds(rawAdmissions);
+			List<Integer> globalBillIds = parseIds(rawGlobalBills);
+
+			log.info("RematerializeReportEtlTask: KICKOFF rawAdmissionIds=[" + rawAdmissions
+					+ "] rawGlobalBillIds=[" + rawGlobalBills + "] parsed admissions=" + admissionIds
+					+ " globalBills=" + globalBillIds);
 
 			if (admissionIds.isEmpty() && globalBillIds.isEmpty()) {
+				log.info("RematerializeReportEtlTask: IDLE — no IDs configured; stopping scheduler task");
 				status("IDLE no admissionIds/globalBillIds configured");
-				stopSelf(admin);
 				return;
 			}
 
 			status("RUNNING admissions=" + admissionIds.size() + " globalBills=" + globalBillIds.size());
+			log.info("RematerializeReportEtlTask: RUNNING admissions=" + admissionIds.size()
+					+ " globalBills=" + globalBillIds.size());
 
 			String imaging = normalizeServiceIds(admin.getGlobalProperty(
 					BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_IMAGING_SERVICES, "7,23"));
@@ -81,6 +96,9 @@ public class RematerializeReportEtlTask extends AbstractTask {
 			Date etlStart = parseStartDate(admin.getGlobalProperty(
 					BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_ETL_START_DATE,
 					BillingConstants.DEFAULT_INSURANCE_REPORT_ETL_START_DATE));
+			log.info("RematerializeReportEtlTask: insurance ETL params imaging=[" + imaging
+					+ "] procedures=[" + procedures + "] etlStart="
+					+ new SimpleDateFormat("yyyy-MM-dd").format(etlStart));
 
 			StringBuilder sb = new StringBuilder();
 			int billOk = 0;
@@ -89,26 +107,37 @@ public class RematerializeReportEtlTask extends AbstractTask {
 			int insErr = 0;
 
 			for (Integer admissionId : admissionIds) {
+				long t0 = System.currentTimeMillis();
 				try {
+					log.info("RematerializeReportEtlTask: Bill refresh START admissionId=" + admissionId);
 					int n = billing.refreshBillReportEtlForAdmission(admissionId);
 					sb.append("billAdm=").append(admissionId).append(":").append(n).append(" ");
 					billOk++;
+					log.info("RematerializeReportEtlTask: Bill refresh OK admissionId=" + admissionId
+							+ " rows=" + n + " elapsedMs=" + (System.currentTimeMillis() - t0));
 				} catch (Exception e) {
 					billErr++;
 					sb.append("billAdm=").append(admissionId).append(":ERR ");
-					log.error("Bill rematerialize failed admissionId=" + admissionId, e);
+					log.error("RematerializeReportEtlTask: Bill rematerialize FAILED admissionId="
+							+ admissionId, e);
 				}
 			}
 			for (Integer globalBillId : globalBillIds) {
+				long t0 = System.currentTimeMillis();
 				try {
+					log.info("RematerializeReportEtlTask: Insurance refresh START globalBillId="
+							+ globalBillId);
 					int n = billing.refreshInsuranceReportEtlForGlobalBill(globalBillId, imaging, procedures,
 							etlStart);
 					sb.append("insGb=").append(globalBillId).append(":").append(n).append(" ");
 					insOk++;
+					log.info("RematerializeReportEtlTask: Insurance refresh OK globalBillId=" + globalBillId
+							+ " rows=" + n + " elapsedMs=" + (System.currentTimeMillis() - t0));
 				} catch (Exception e) {
 					insErr++;
 					sb.append("insGb=").append(globalBillId).append(":ERR ");
-					log.error("Insurance rematerialize failed globalBillId=" + globalBillId, e);
+					log.error("RematerializeReportEtlTask: Insurance rematerialize FAILED globalBillId="
+							+ globalBillId, e);
 				}
 			}
 
@@ -117,26 +146,67 @@ public class RematerializeReportEtlTask extends AbstractTask {
 			if (clear && billErr == 0 && insErr == 0) {
 				admin.setGlobalProperty(BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_ADMISSION_IDS, "");
 				admin.setGlobalProperty(BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_GLOBAL_BILL_IDS, "");
+				log.info("RematerializeReportEtlTask: cleared rematerialize ID global properties after success");
+			} else if (billErr > 0 || insErr > 0) {
+				log.warn("RematerializeReportEtlTask: keeping ID lists (billErr=" + billErr + " insErr="
+						+ insErr + " clearAfterRun=" + clear + ")");
 			}
 
 			String summary = "DONE billOk=" + billOk + " billErr=" + billErr + " insOk=" + insOk + " insErr="
 					+ insErr + " " + sb.toString().trim();
 			status(summary);
-			stopSelf(admin);
+			log.info("RematerializeReportEtlTask: " + summary + " totalElapsedMs="
+					+ (System.currentTimeMillis() - startedMs));
 		} catch (Exception e) {
-			log.error("RematerializeReportEtlTask failed", e);
+			log.error("RematerializeReportEtlTask: FAILED after "
+					+ (System.currentTimeMillis() - startedMs) + "ms", e);
 			status("FAILED " + e.getClass().getSimpleName() + ": " + e.getMessage());
 		} finally {
 			RUNNING.set(false);
+			if (stopScheduler) {
+				stopSelf();
+			}
 		}
 	}
 
-	private void stopSelf(AdministrationService admin) {
+	/**
+	 * Marks the one-shot task stopped after the run. Does <b>not</b> call
+	 * {@code SchedulerService.shutdownTask} from inside {@link #execute()}: that nulls
+	 * {@code Task.taskDefinition} while OpenMRS {@code TimerSchedulerTask} is still saving
+	 * last-execution time, which produces
+	 * {@code Unable to save the last execution time for task. Task.taskDefinition is null}.
+	 * <p>
+	 * The task is registered with {@code repeatInterval=0} (true one-shot). We flip
+	 * {@code started}/{@code start_on_startup} off in memory and in DB so the Scheduler UI
+	 * shows Stopped after Start.
+	 */
+	private void stopSelf() {
+		log.info("RematerializeReportEtlTask: marking scheduler task stopped name=" + TASK_NAME);
 		try {
-			admin.executeSQL("UPDATE scheduler_task_config SET started=0, start_on_startup=0, date_changed=NOW() "
-					+ "WHERE name='" + TASK_NAME + "'", false);
+			TaskDefinition local = getTaskDefinition();
+			if (local != null) {
+				local.setStarted(false);
+				local.setStartOnStartup(false);
+				if (local.getRepeatInterval() == null || local.getRepeatInterval() != 0L) {
+					local.setRepeatInterval(0L);
+				}
+				log.info("RematerializeReportEtlTask: in-memory TaskDefinition started=false "
+						+ "startOnStartup=false repeatInterval=0");
+			} else {
+				log.warn("RematerializeReportEtlTask: getTaskDefinition() was null during stopSelf");
+			}
 		} catch (Exception e) {
-			log.warn("Could not mark " + TASK_NAME + " stopped in DB", e);
+			log.warn("RematerializeReportEtlTask: could not update in-memory TaskDefinition", e);
+		}
+		try {
+			Context.getAdministrationService().executeSQL(
+					"UPDATE scheduler_task_config SET started=0, start_on_startup=0, repeat_interval=0, "
+							+ "date_changed=NOW() WHERE name='" + TASK_NAME + "'",
+					false);
+			log.info("RematerializeReportEtlTask: DB scheduler_task_config marked stopped for "
+					+ TASK_NAME);
+		} catch (Exception e) {
+			log.warn("RematerializeReportEtlTask: could not mark " + TASK_NAME + " stopped in DB", e);
 		}
 	}
 
@@ -144,9 +214,10 @@ public class RematerializeReportEtlTask extends AbstractTask {
 		try {
 			Context.getAdministrationService().setGlobalProperty(
 					BillingConstants.GLOBAL_PROPERTY_ETL_REMATERIALIZE_STATUS, msg);
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			log.warn("RematerializeReportEtlTask: could not write status GP: " + e.getMessage());
 		}
-		log.info("RematerializeReportEtlTask: " + msg);
+		log.info("RematerializeReportEtlTask: status=" + msg);
 	}
 
 	static List<Integer> parseIds(String raw) {
