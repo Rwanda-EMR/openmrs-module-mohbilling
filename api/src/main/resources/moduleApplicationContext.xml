@@ -129,4 +129,53 @@
 			</list>
 		</property>
 	</bean>
+
+	<!-- The verification of global bills by the facility and the insurer -->
+	<bean id="billVerificationDAO" class="org.openmrs.module.mohbilling.db.hibernate.HibernateBillVerificationDAO">
+		<property name="sessionFactory" ref="sessionFactory"/>
+	</bean>
+
+	<bean id="billVerificationService" class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+		<property name="transactionManager" ref="transactionManager"/>
+		<property name="target">
+			<bean class="org.openmrs.module.mohbilling.impl.BillVerificationServiceImpl">
+				<property name="dao" ref="billVerificationDAO"/>
+			</bean>
+		</property>
+		<property name="preInterceptors" ref="serviceInterceptors"/>
+		<property name="transactionAttributeSource">
+			<bean class="org.springframework.transaction.annotation.AnnotationTransactionAttributeSource" />
+		</property>
+	</bean>
+
+	<bean parent="serviceContext">
+		<property name="moduleService">
+			<list>
+				<value>org.openmrs.module.mohbilling.service.BillVerificationService</value>
+				<ref bean="billVerificationService"/>
+			</list>
+		</property>
+	</bean>
+
+	<bean id="insuranceSummaryService" class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+		<property name="transactionManager" ref="transactionManager"/>
+		<property name="target">
+			<bean class="org.openmrs.module.mohbilling.impl.InsuranceSummaryServiceImpl">
+				<property name="sessionFactory" ref="sessionFactory"/>
+			</bean>
+		</property>
+		<property name="preInterceptors" ref="serviceInterceptors"/>
+		<property name="transactionAttributeSource">
+			<bean class="org.springframework.transaction.annotation.AnnotationTransactionAttributeSource" />
+		</property>
+	</bean>
+
+	<bean parent="serviceContext">
+		<property name="moduleService">
+			<list>
+				<value>org.openmrs.module.mohbilling.service.InsuranceSummaryService</value>
+				<ref bean="insuranceSummaryService"/>
+			</list>
+		</property>
+	</bean>
 </beans>

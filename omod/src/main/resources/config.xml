@@ -670,6 +670,14 @@
         <defaultValue>false</defaultValue>
     </globalProperty>
 
+    <globalProperty>
+        <property>mohbilling.billVerification.insurances</property>
+        <defaultValue>category:MUTUELLE</defaultValue>
+        <description>
+            The insurances whose global bills are verified on the RHIP voucher page (facility review, insurer review, history, sending to the insurer), as a comma-separated list of insurance ids and insurance categories, such as category:MUTUELLE,12,15. The bills of other insurances are not verified. Only the MUTUELLE insurances when blank.
+        </description>
+    </globalProperty>
+
     <!-- /Required Global Properties -->
 
     <dwr>
@@ -895,6 +903,14 @@
         <name>Billing RHIP Voucher - View History</name>
         <description>Allows user to view RHIP voucher submission history</description>
     </privilege>
+    <privilege>
+        <name>Billing RHIP Verification - Facility</name>
+        <description>Verify the items of global bills for the facility: accept or reject each item before the insurer does, then accept or dispute the insurer's rejections</description>
+    </privilege>
+    <privilege>
+        <name>Billing RHIP Verification - Insurer</name>
+        <description>Verify the items of global bills for an insurer: accept or reject each item the facility sent, then decide on disputed items. Set the user property mohbilling.verifierInsuranceId to the insurance the verifier works for</description>
+    </privilege>
 
     <!-- Proforma invoices -->
     <privilege>
@@ -1022,6 +1038,7 @@
         RhipIntegrationLog.hbm.xml
         RhipVoucherSubmission.hbm.xml
         RhipVoucherItemRecord.hbm.xml
+        BillVerification.hbm.xml
         Proforma.hbm.xml
         ProformaItem.hbm.xml
     </mappingFiles>
