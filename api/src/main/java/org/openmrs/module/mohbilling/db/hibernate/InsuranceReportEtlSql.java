@@ -127,16 +127,51 @@ final class InsuranceReportEtlSql {
 	}
 
 	static String reportSql(boolean filterByInsuranceId, boolean filterByCategory) {
-		String insurancePredicate;
-		if (filterByCategory) {
-			// Join-free EXISTS so the SELECT list and export mapping stay unchanged.
-			insurancePredicate = "EXISTS (SELECT 1 FROM moh_bill_insurance category_ins "
-					+ "WHERE category_ins.insurance_id = report_etl.insurance_id "
-					+ "AND LOWER(TRIM(COALESCE(category_ins.category, ''))) = LOWER(:insuranceCategory)) AND ";
-		} else if (filterByInsuranceId) {
-			insurancePredicate = "report_etl.insurance_id = :insuranceId AND ";
-		} else {
-			insurancePredicate = "";
+		return reportSql(filterByInsuranceId, filterByCategory, false);
+	}
+
+	/** Distinct global bills matching the report filters (paging total). */
+	static String reportGlobalBillCountSql(boolean filterByInsuranceId, boolean filterByCategory) {
+		return reportGlobalBillCountSql(filterByInsuranceId, filterByCategory, false);
+	}
+
+	static String reportGlobalBillCountSql(boolean filterByInsuranceId, boolean filterByCategory,
+			boolean filterAllowedIds) {
+		return "SELECT COUNT(DISTINCT report_etl.global_bill_id) FROM " + TABLE + " report_etl WHERE "
+				+ insurancePredicate("report_etl", filterByInsuranceId, filterByCategory, filterAllowedIds)
+				+ reportPeriodMonthPredicate("report_etl");
+	}
+
+	/**
+	 * Period filter on {@code report_period_month} (first day of the item {@code created_date} month),
+	 * so Bill Report {@code item_date} month and Insurance period month stay comparable.
+	 */
+	private static String reportPeriodMonthPredicate(String alias) {
+		return alias + ".report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) "
+				+ "AND " + alias + ".report_period_month <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) ";
+	}
+
+	/**
+	 * When {@code pagedByGlobalBill} is true, only rows of one page of global bills are returned
+	 * ({@code :pageLimit} bills from {@code :pageOffset}), so every month slice of a bill stays together.
+	 */
+	static String reportSql(boolean filterByInsuranceId, boolean filterByCategory, boolean pagedByGlobalBill) {
+		return reportSql(filterByInsuranceId, filterByCategory, pagedByGlobalBill, false);
+	}
+
+	static String reportSql(boolean filterByInsuranceId, boolean filterByCategory, boolean pagedByGlobalBill,
+			boolean filterAllowedIds) {
+		String insurancePredicate = insurancePredicate("report_etl", filterByInsuranceId, filterByCategory,
+				filterAllowedIds);
+		String pagePredicate = "";
+		if (pagedByGlobalBill) {
+			pagePredicate = "AND report_etl.global_bill_id IN (SELECT page_ids.global_bill_id FROM ("
+					+ "SELECT page_etl.global_bill_id FROM " + TABLE + " page_etl WHERE "
+					+ insurancePredicate("page_etl", filterByInsuranceId, filterByCategory, filterAllowedIds)
+					+ reportPeriodMonthPredicate("page_etl")
+					+ "GROUP BY page_etl.global_bill_id "
+					+ "ORDER BY MIN(page_etl.closing_date), page_etl.global_bill_id "
+					+ "LIMIT :pageLimit OFFSET :pageOffset) page_ids) ";
 		}
 		return "SELECT report_etl.admission_date, report_etl.closing_date, report_etl.beneficiary_name, "
 					+ "report_etl.household_head_name, report_etl.family_code, report_etl.beneficiary_level, "
@@ -153,8 +188,26 @@ final class InsuranceReportEtlSql {
 					+ "report_etl.imaging AS IMAGING, report_etl.procedures AS `PROCED.`, report_etl.total_100, "
 					+ "report_etl.total_insurance, report_etl.total_patient FROM " + TABLE + " report_etl "
 					+ "WHERE " + insurancePredicate
-					+ "report_etl.admission_date BETWEEN :startDate AND :endDate "
+					+ reportPeriodMonthPredicate("report_etl")
+					+ pagePredicate
 					+ "ORDER BY report_etl.closing_date, report_etl.global_bill_id, report_etl.report_period_month";
+	}
+
+	private static String insurancePredicate(String alias, boolean filterByInsuranceId, boolean filterByCategory,
+			boolean filterAllowedIds) {
+		StringBuilder predicate = new StringBuilder();
+		if (filterByCategory) {
+			// Join-free EXISTS so the SELECT list and export mapping stay unchanged.
+			predicate.append("EXISTS (SELECT 1 FROM moh_bill_insurance category_ins ")
+					.append("WHERE category_ins.insurance_id = ").append(alias).append(".insurance_id ")
+					.append("AND LOWER(TRIM(COALESCE(category_ins.category, ''))) = LOWER(:insuranceCategory)) AND ");
+		} else if (filterByInsuranceId) {
+			predicate.append(alias).append(".insurance_id = :insuranceId AND ");
+		}
+		if (filterAllowedIds) {
+			predicate.append(alias).append(".insurance_id IN (:allowedInsuranceIds) AND ");
+		}
+		return predicate.toString();
 	}
 
 	static String insertSql(boolean bounded) {
@@ -183,7 +236,7 @@ final class InsuranceReportEtlSql {
 				+ "ELSE amounts.min_created END";
 		String totalInsurance = "CASE WHEN COALESCE(ir.flatFee, 0) > 0 "
 				+ "THEN GREATEST(amounts.total_100 - ir.flatFee, 0) "
-				+ "ELSE ROUND(amounts.total_100 * COALESCE(ir.rate, 0) / 100, 2) END";
+				+ "ELSE COALESCE(amounts.rate_share, 0) END";
 		StringBuilder sql = new StringBuilder();
 		sql.append("INSERT INTO ").append(TABLE).append(" (")
 				.append("global_bill_id, report_period_month, insurance_id, patient_id, admission_date, closing_date, beneficiary_name, ")
@@ -246,11 +299,17 @@ final class InsuranceReportEtlSql {
 	}
 
 	private static String amountsSql(boolean dateBounded, boolean globalBillIdBounded) {
-		String periodExpr = dateBounded ? PERIOD_MONTH : PERIOD_MONTH_UNBOUNDED;
+		String lines = classifiedLinesSql(dateBounded, globalBillIdBounded);
+		String closingDate = "CASE "
+				+ "WHEN DATE_FORMAT(lined.admission_date, '%Y-%m') = DATE_FORMAT(lined.report_period_month, '%Y-%m') "
+				+ "THEN COALESCE(lined.closing_date, bounds.max_created) "
+				+ "WHEN DATE_FORMAT(lined.report_period_month, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m') "
+				+ "THEN COALESCE(lined.closing_date, bounds.max_created) "
+				+ "ELSE bounds.max_created END";
 		StringBuilder sql = new StringBuilder();
-		sql.append("SELECT classified.global_bill_id, classified.report_period_month, ")
-				.append("MIN(classified.item_created) AS min_created, ")
-				.append("MAX(classified.item_created) AS max_created, ")
+		sql.append("SELECT lined.global_bill_id, lined.report_period_month, ")
+				.append("MIN(lined.item_created) AS min_created, ")
+				.append("MAX(lined.item_created) AS max_created, ")
 				.append(categorySum("medicaments", "MEDICAMENTS")).append(", ")
 				.append(categorySum("consultation", "CONSULTATION")).append(", ")
 				.append(categorySum("hospitalisation", "HOSPITALISATION")).append(", ")
@@ -262,19 +321,42 @@ final class InsuranceReportEtlSql {
 				.append(categorySum("formalites_administratives", "FORMALITES ADMINISTRATIVES")).append(", ")
 				.append(categorySum("imaging", "IMAGING")).append(", ")
 				.append(categorySum("procedures", "PROCEDURES")).append(", ")
-				.append("ROUND(SUM(classified.amount), 2) AS total_100 FROM (")
-				.append("SELECT c.global_bill_id, ")
+				.append("SUM(lined.amount) AS total_100, ")
+				.append("SUM(ROUND(lined.amount * COALESCE(period_rate.rate, 0) / 100, 0)) AS rate_share ")
+				.append("FROM (").append(lines).append(") lined ")
+				.append("JOIN (SELECT global_bill_id, report_period_month, ")
+				.append("MIN(item_created) AS min_created, MAX(item_created) AS max_created FROM (")
+				.append(lines).append(") bounds_src ")
+				.append("GROUP BY global_bill_id, report_period_month) bounds ")
+				.append("ON bounds.global_bill_id = lined.global_bill_id ")
+				.append("AND bounds.report_period_month = lined.report_period_month ")
+				.append("LEFT JOIN moh_bill_insurance_rate period_rate ON period_rate.insurance_rate_id = (")
+				.append("SELECT ir2.insurance_rate_id FROM moh_bill_insurance_rate ir2 ")
+				.append("WHERE ir2.insurance_id = lined.insurance_id AND ir2.start_date <= DATE(")
+				.append(closingDate).append(") ")
+				.append("ORDER BY ir2.start_date DESC, ir2.insurance_rate_id DESC LIMIT 1) ")
+				.append("GROUP BY lined.global_bill_id, lined.report_period_month");
+		return sql.toString();
+	}
+
+	private static String classifiedLinesSql(boolean dateBounded, boolean globalBillIdBounded) {
+		String periodExpr = dateBounded ? PERIOD_MONTH : PERIOD_MONTH_UNBOUNDED;
+		String globalBill = dateBounded ? "filtered_gb" : "gb_for_period";
+		StringBuilder sql = new StringBuilder();
+		sql.append("SELECT c.global_bill_id, ")
+				.append(globalBill).append(".insurance_id AS insurance_id, ")
+				.append(globalBill).append(".closing_date AS closing_date, ")
+				.append("admission.admission_date AS admission_date, ")
 				.append("psb.created_date AS item_created, ")
 				.append(periodExpr).append(" AS report_period_month, ")
-				.append("COALESCE(psb.quantity, 0) * COALESCE(psb.unit_price, 0) AS amount, ")
+				.append("ROUND(COALESCE(psb.quantity, 1) * COALESCE(psb.unit_price, 0), 0) AS amount, ")
 				.append(reportCategorySql()).append(" AS report_category ")
-					.append("FROM moh_bill_consommation c ")
-					.append("JOIN moh_bill_global_bill ")
-					.append(dateBounded ? "filtered_gb" : "gb_for_period")
-					.append(" ON ")
-					.append(dateBounded ? "filtered_gb" : "gb_for_period")
-					.append(".global_bill_id = c.global_bill_id ")
-					.append("JOIN moh_bill_patient_service_bill psb ON psb.consommation_id = c.consommation_id ")
+				.append("FROM moh_bill_consommation c ")
+				.append("JOIN moh_bill_global_bill ").append(globalBill)
+				.append(" ON ").append(globalBill).append(".global_bill_id = c.global_bill_id ")
+				.append("JOIN moh_bill_admission admission ON admission.admission_id = ")
+				.append(globalBill).append(".admission_id ")
+				.append("JOIN moh_bill_patient_service_bill psb ON psb.consommation_id = c.consommation_id ")
 				.append("LEFT JOIN moh_bill_hop_service hs ON hs.service_id = psb.service_id ")
 				.append("LEFT JOIN moh_bill_billable_service bs ON bs.billable_service_id = psb.billable_service_id ")
 				.append("LEFT JOIN moh_bill_service_category sc ON sc.service_category_id = bs.service_category_id ")
@@ -282,9 +364,7 @@ final class InsuranceReportEtlSql {
 				.append("WHERE COALESCE(c.voided, 0) = 0 AND COALESCE(psb.voided, 0) = 0 ")
 				.append("AND COALESCE(psb.item_type, 1) <> 2 ")
 				.append("AND psb.created_date IS NOT NULL ")
-				.append("AND COALESCE(")
-				.append(dateBounded ? "filtered_gb" : "gb_for_period")
-				.append(".voided, 0) = 0 ")
+				.append("AND COALESCE(").append(globalBill).append(".voided, 0) = 0 ")
 				.append("AND psb.created_date >= :etlStartDate ");
 		if (dateBounded) {
 			sql.append("AND (filtered_gb.closing_date >= :refreshFrom OR psb.created_date >= :refreshFrom) ");
@@ -293,7 +373,6 @@ final class InsuranceReportEtlSql {
 			sql.append("AND c.global_bill_id >= :globalBillIdFrom ")
 					.append("AND c.global_bill_id <= :globalBillIdTo ");
 		}
-		sql.append(") classified GROUP BY classified.global_bill_id, classified.report_period_month");
 		return sql.toString();
 	}
 
@@ -325,8 +404,8 @@ final class InsuranceReportEtlSql {
 	}
 
 	private static String categorySum(String alias, String reportCategory) {
-		return "ROUND(SUM(CASE WHEN classified.report_category = '" + reportCategory
-				+ "' THEN classified.amount ELSE 0 END), 2) AS " + alias;
+		return "SUM(CASE WHEN lined.report_category = '" + reportCategory
+				+ "' THEN lined.amount ELSE 0 END) AS " + alias;
 	}
 
 	private static String updateAssignments() {

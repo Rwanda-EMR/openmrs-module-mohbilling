@@ -623,8 +623,7 @@ public final class BillReportUtil {
 		return row;
 	}
 
-	private static Map<String, Object> toDisplayRow(Admission admission, GlobalBill globalBill,
-			Consommation consommation, PatientServiceBill item, ClinicalDiagnosis clinicalDiagnosis) {
+	private static Map<String, Object> toDisplayRow(Admission admission, GlobalBill globalBill,Consommation consommation, PatientServiceBill item, ClinicalDiagnosis clinicalDiagnosis) {
 		Map<String, Object> row = new HashMap<>();
 		InsurancePolicy policy = admission.getInsurancePolicy();
 		Patient patient = null;
@@ -698,14 +697,9 @@ public final class BillReportUtil {
 			BigDecimal quantity = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ONE;
 			productQuantity = quantity;
 			productCost = unitPrice.setScale(2, RoundingMode.HALF_UP);
-			totalInvoice = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
-
-			// Co-payment share = (100 - insuranceRate)% of total product cost
-			BigDecimal coPayPercent = BigDecimal.valueOf(100).subtract(
-					insuranceRatePercent != null ? insuranceRatePercent : BigDecimal.ZERO);
-			coPayment = totalInvoice.multiply(coPayPercent)
-					.divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-			rssbPayment = totalInvoice.subtract(coPayment).setScale(2, RoundingMode.HALF_UP);
+			totalInvoice = wholeFranc(unitPrice.multiply(quantity));
+			rssbPayment = insuranceShare(totalInvoice, insuranceRatePercent);
+			coPayment = totalInvoice.subtract(rssbPayment);
 		}
 
 		Map<String, String> transferInfo = resolveTransferInfo(admission, patient);
@@ -1352,6 +1346,27 @@ public final class BillReportUtil {
 			reportDischarge = firstNonNull(bounds.getMaxCreated(), bounds.getMinCreated());
 		} else {
 			reportDischarge = firstNonNull(realClosingDate, bounds.getMaxCreated(), bounds.getMinCreated());
+		}
+		return new ReportPeriodDates(reportAdmission, reportDischarge);
+	}
+
+	/**
+	 * Same-month-as-admission report dates, aligned with Insurance ETL
+	 * {@code COALESCE(gb.closing_date, max_created)} for the period month. Open bills never leave a
+	 * null discharge when the month has created lines — that kept Nov items out of discharge-based
+	 * Bill vs Insurance compares while Insurance still had a synthetic closing.
+	 */
+	static ReportPeriodDates resolveSameMonthReportDates(Date admissionDate, MonthCreatedBounds bounds,
+			Date realClosingDate, Date today) {
+		Date reportAdmission = admissionDate != null ? admissionDate
+				: (bounds != null ? bounds.getMinCreated() : null);
+		Date reportDischarge = firstNonNull(realClosingDate,
+				bounds != null ? bounds.getMaxCreated() : null,
+				bounds != null ? bounds.getMinCreated() : null);
+		// Past calendar months: prefer max created over a stale null; real closing still wins above.
+		if (reportAdmission != null && !sameYearMonth(reportAdmission, today != null ? today : new Date())
+				&& realClosingDate == null && bounds != null) {
+			reportDischarge = firstNonNull(bounds.getMaxCreated(), bounds.getMinCreated());
 		}
 		return new ReportPeriodDates(reportAdmission, reportDischarge);
 	}
@@ -2725,7 +2740,6 @@ public final class BillReportUtil {
 				bounds.include(created);
 			}
 
-			BigDecimal insuranceRatePercent = resolveInsuranceRatePercent(admission, globalBill);
 			Patient patientForDx = admission.getInsurancePolicy() != null
 					? admission.getInsurancePolicy().getOwner()
 					: null;
@@ -2734,20 +2748,32 @@ public final class BillReportUtil {
 			ClinicalDiagnosis clinicalDiagnosis = new ClinicalDiagnosis(
 					diagnosis.getPrimaryDiagnosis(), confirmedByLab, diagnosis.getIcd11Code());
 			Date realDischarge = realDischargeDate(admission, globalBill);
+			Insurance insurance = resolveReportInsurance(admission, globalBill);
+			List<BillReportItem> admissionRows = new ArrayList<BillReportItem>();
+			List<BigDecimal> admissionFlatFees = new ArrayList<BigDecimal>();
 
 			for (ItemOnConsommation entry : includable) {
 				Date created = itemCreatedDate(entry.item);
+				boolean crossMonth = isCrossMonthItem(admission.getAdmissionDate(), created);
+				MonthCreatedBounds bounds = created != null ? boundsByMonth.get(yearMonthKey(created)) : null;
 				ReportPeriodDates periodDates;
-				if (isCrossMonthItem(admission.getAdmissionDate(), created)) {
-					MonthCreatedBounds bounds = created != null ? boundsByMonth.get(yearMonthKey(created)) : null;
+				if (crossMonth) {
 					periodDates = resolveCrossMonthReportDates(bounds, realDischarge, asOf);
 				} else {
-					periodDates = new ReportPeriodDates(admission.getAdmissionDate(), realDischarge);
+					// Mirror Insurance: first-month open bills use max(created) as report closing.
+					periodDates = resolveSameMonthReportDates(admission.getAdmissionDate(), bounds, realDischarge,
+							asOf);
 				}
+				Date rateAsOf = rateAsOf(crossMonth, periodDates, realDischarge, admission.getAdmissionDate(),
+						boundsByMonth, asOf);
+				InsuranceRate rate = rateOnOrBefore(insurance, rateAsOf);
 				BillReportItem row = toReportItem(sequence++, admission, globalBill, entry.consommation, entry.item,
-						insuranceRatePercent, clinicalDiagnosis, periodDates);
-				rows.add(row);
+						ratePercent(rate), clinicalDiagnosis, periodDates);
+				admissionRows.add(row);
+				admissionFlatFees.add(rate != null ? rate.getFlatFee() : null);
 			}
+			applyFlatFeeShares(admissionRows, admissionFlatFees);
+			rows.addAll(admissionRows);
 		}
 		return rows;
 	}
@@ -2888,12 +2914,9 @@ public final class BillReportUtil {
 
 		BigDecimal quantity = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ONE;
 		BigDecimal unitPrice = item.getUnitPrice() != null ? item.getUnitPrice() : BigDecimal.ZERO;
-		BigDecimal total = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
-		BigDecimal rate = insuranceRatePercent != null ? insuranceRatePercent : BigDecimal.ZERO;
-		// Co-payment share = (100 - insuranceRate)% of total product cost
-		BigDecimal coPayPercent = BigDecimal.valueOf(100).subtract(rate);
-		BigDecimal coPay = total.multiply(coPayPercent).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-		BigDecimal rssb = total.subtract(coPay).setScale(2, RoundingMode.HALF_UP);
+		BigDecimal total = wholeFranc(unitPrice.multiply(quantity));
+		BigDecimal rssb = insuranceShare(total, insuranceRatePercent);
+		BigDecimal coPay = total.subtract(rssb);
 
 		row.setProductQuantity(quantity);
 		row.setProductCost(unitPrice.setScale(2, RoundingMode.HALF_UP));
@@ -2908,24 +2931,152 @@ public final class BillReportUtil {
 		return row;
 	}
 
+	/** Nearest franc, halves away from zero. Matches MySQL ROUND(x, 0) for these positive amounts. */
+	private static BigDecimal wholeFranc(BigDecimal value) {
+		BigDecimal amount = value != null ? value : BigDecimal.ZERO;
+		return amount.setScale(0, RoundingMode.HALF_UP);
+	}
+
+	/** Insurer share of a whole-franc line. The patient share is the remainder. */
+	private static BigDecimal insuranceShare(BigDecimal wholeFrancAmount, BigDecimal insuranceRatePercent) {
+		BigDecimal amount = wholeFrancAmount != null ? wholeFrancAmount : BigDecimal.ZERO;
+		BigDecimal rate = insuranceRatePercent != null ? insuranceRatePercent : BigDecimal.ZERO;
+		return amount.multiply(rate).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
+	}
+
 	private static BigDecimal resolveInsuranceRatePercent(Admission admission, GlobalBill globalBill) {
-		Insurance insurance = resolveReportInsurance(admission, globalBill);
-		if (insurance == null) {
-			return BigDecimal.ZERO;
+		Date asOf = realDischargeDate(admission, globalBill);
+		if (asOf == null) {
+			asOf = new Date();
 		}
+		return ratePercent(rateOnOrBefore(resolveReportInsurance(admission, globalBill), asOf));
+	}
+
+	/**
+	 * Same rate the Insurance Report uses for a slice: latest {@code start_date} on or before the
+	 * closing day. A rate that starts later the same day is not yet in force, matching
+	 * {@code start_date <= DATE(closing)}.
+	 */
+	static InsuranceRate rateOnOrBefore(Insurance insurance, Date asOf) {
+		if (insurance == null || asOf == null) {
+			return null;
+		}
+		Set<InsuranceRate> rates;
 		try {
-			InsuranceRate rate = insurance.getCurrentRate();
-			if (rate == null || rate.getRate() == null) {
-				return BigDecimal.ZERO;
-			}
-			return BigDecimal.valueOf(rate.getRate().doubleValue());
+			rates = insurance.getRates();
 		}
 		catch (RuntimeException e) {
 			if (isMissingPersistentEntity(e)) {
 				log.warn("Bill Report: missing Insurance rate data (" + rootMessage(e) + ")");
-				return BigDecimal.ZERO;
+				return null;
 			}
 			throw e;
+		}
+		if (rates == null || rates.isEmpty()) {
+			return null;
+		}
+		Date day = startOfDay(asOf);
+		InsuranceRate best = null;
+		for (InsuranceRate candidate : rates) {
+			if (candidate == null || candidate.getStartDate() == null || candidate.getRate() == null) {
+				continue;
+			}
+			if (candidate.getStartDate().compareTo(day) > 0) {
+				continue;
+			}
+			if (best == null || candidate.getStartDate().after(best.getStartDate())
+					|| (candidate.getStartDate().compareTo(best.getStartDate()) == 0
+							&& rateId(candidate) > rateId(best))) {
+				best = candidate;
+			}
+		}
+		return best;
+	}
+
+	private static int rateId(InsuranceRate rate) {
+		return rate.getInsuranceRateId() != null ? rate.getInsuranceRateId().intValue() : 0;
+	}
+
+	private static BigDecimal ratePercent(InsuranceRate rate) {
+		if (rate == null || rate.getRate() == null) {
+			return BigDecimal.ZERO;
+		}
+		return BigDecimal.valueOf(rate.getRate().doubleValue());
+	}
+
+	/**
+	 * Closing date the Insurance Report uses for the rate of this slice. Same-month and current-month
+	 * slices use the real closing date, otherwise the last item created in that month.
+	 */
+	private static Date rateAsOf(boolean crossMonth, ReportPeriodDates periodDates, Date realDischarge,
+			Date admissionDate, Map<String, MonthCreatedBounds> boundsByMonth, Date asOf) {
+		Date rateDate;
+		if (crossMonth) {
+			rateDate = periodDates != null ? periodDates.getDischargeDate() : null;
+		} else {
+			rateDate = realDischarge;
+			if (rateDate == null && admissionDate != null && boundsByMonth != null) {
+				MonthCreatedBounds bounds = boundsByMonth.get(yearMonthKey(admissionDate));
+				rateDate = bounds != null ? bounds.getMaxCreated() : null;
+			}
+		}
+		return rateDate != null ? rateDate : asOf;
+	}
+
+	/**
+	 * Insurance Report charges the flat fee once per voucher month: the patient pays it and the
+	 * insurer gets the rest. Line shares are assigned in report order so their sums match that rule.
+	 */
+	static void applyFlatFeeShares(List<BillReportItem> lines, List<BigDecimal> flatFees) {
+		if (lines == null || lines.isEmpty() || flatFees == null) {
+			return;
+		}
+		Map<String, List<Integer>> groups = new LinkedHashMap<String, List<Integer>>();
+		for (int i = 0; i < lines.size(); i++) {
+			BillReportItem line = lines.get(i);
+			String key = line != null ? yearMonthKey(line.getAdmissionDate()) : null;
+			if (key == null) {
+				key = "";
+			}
+			List<Integer> indexes = groups.get(key);
+			if (indexes == null) {
+				indexes = new ArrayList<Integer>();
+				groups.put(key, indexes);
+			}
+			indexes.add(Integer.valueOf(i));
+		}
+		for (List<Integer> indexes : groups.values()) {
+			BigDecimal flat = BigDecimal.ZERO;
+			for (Integer index : indexes) {
+				if (index.intValue() >= flatFees.size()) {
+					continue;
+				}
+				BigDecimal candidate = flatFees.get(index.intValue());
+				if (candidate != null && candidate.compareTo(flat) > 0) {
+					flat = candidate;
+				}
+			}
+			if (flat.compareTo(BigDecimal.ZERO) <= 0) {
+				continue;
+			}
+			BigDecimal remaining = flat;
+			for (Integer index : indexes) {
+				BillReportItem line = lines.get(index.intValue());
+				if (line == null) {
+					continue;
+				}
+				BigDecimal lineTotal = line.getTotalInvoice() != null ? line.getTotalInvoice() : BigDecimal.ZERO;
+				BigDecimal patient = remaining.compareTo(lineTotal) <= 0 ? remaining : lineTotal;
+				if (patient.signum() < 0) {
+					patient = BigDecimal.ZERO;
+				}
+				line.setCoPayment(patient);
+				line.setRssbPayment(lineTotal.subtract(patient));
+				remaining = remaining.subtract(patient);
+				if (remaining.signum() < 0) {
+					remaining = BigDecimal.ZERO;
+				}
+			}
 		}
 	}
 

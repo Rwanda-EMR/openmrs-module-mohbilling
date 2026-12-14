@@ -16,9 +16,11 @@ public class InsuranceReportEtlSqlTest {
 		Assert.assertTrue(sql.contains("COALESCE(psb.item_type, 1) <> 2"));
 		Assert.assertTrue(sql.contains("JOIN moh_bill_global_bill filtered_gb"));
 		Assert.assertTrue(sql.contains("report_period_month"));
-		Assert.assertTrue(sql.contains("MIN(classified.item_created) AS min_created"));
-		Assert.assertTrue(sql.contains("MAX(classified.item_created) AS max_created"));
-		Assert.assertTrue(sql.contains("GROUP BY classified.global_bill_id, classified.report_period_month"));
+		Assert.assertTrue(sql.contains("MIN(lined.item_created) AS min_created"));
+		Assert.assertTrue(sql.contains("MAX(lined.item_created) AS max_created"));
+		Assert.assertTrue(sql.contains("GROUP BY lined.global_bill_id, lined.report_period_month"));
+		Assert.assertTrue(sql.contains("ROUND(COALESCE(psb.quantity, 1) * COALESCE(psb.unit_price, 0), 0) AS amount"));
+		Assert.assertTrue(sql.contains("SUM(ROUND(lined.amount * COALESCE(period_rate.rate, 0) / 100, 0)) AS rate_share"));
 		Assert.assertTrue(sql.contains("FIND_IN_SET(CAST(psb.service_id AS CHAR), :imagingServiceIds)"));
 		Assert.assertTrue(sql.contains("FIND_IN_SET(CAST(psb.service_id AS CHAR), :procedureServiceIds)"));
 		Assert.assertTrue(sql.contains("insurance_name"));
@@ -65,8 +67,8 @@ public class InsuranceReportEtlSqlTest {
 		String sql = InsuranceReportEtlSql.insertSql(false);
 
 		Assert.assertTrue(sql.contains("ELSE 'AUTRES' END AS report_category"));
-		Assert.assertTrue(sql.contains("classified.report_category = 'AUTRES'"));
-		Assert.assertTrue(sql.contains("SUM(classified.amount)"));
+		Assert.assertTrue(sql.contains("lined.report_category = 'AUTRES'"));
+		Assert.assertTrue(sql.contains("SUM(lined.amount)"));
 		Assert.assertTrue(sql.contains("AS total_100"));
 		Assert.assertFalse(sql.contains(":refreshFrom"));
 	}
@@ -120,11 +122,13 @@ public class InsuranceReportEtlSqlTest {
 	}
 
 	@Test
-	public void reportSql_shouldFilterByInsuranceAndAdmissionDate() {
+	public void reportSql_shouldFilterByInsuranceAndReportPeriodMonth() {
 		String sql = InsuranceReportEtlSql.reportSql(true);
 
 		Assert.assertTrue(sql.contains("report_etl.insurance_id = :insuranceId"));
-		Assert.assertTrue(sql.contains("report_etl.admission_date BETWEEN :startDate AND :endDate"));
+		Assert.assertTrue(sql.contains("report_etl.report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
+		Assert.assertTrue(sql.contains("report_etl.report_period_month <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01'))"));
+		Assert.assertFalse(sql.contains("report_etl.admission_date BETWEEN :startDate AND :endDate"));
 		Assert.assertFalse(sql.contains("report_etl.closing_date BETWEEN :startDate AND :endDate"));
 		Assert.assertTrue(sql.contains("procedures AS `PROCED.`"));
 		Assert.assertTrue(sql.contains("report_etl.insurance_name"));
@@ -140,7 +144,8 @@ public class InsuranceReportEtlSqlTest {
 		String sql = InsuranceReportEtlSql.reportSql(false);
 
 		Assert.assertFalse(sql.contains("report_etl.insurance_id = :insuranceId"));
-		Assert.assertTrue(sql.contains("report_etl.admission_date BETWEEN :startDate AND :endDate"));
+		Assert.assertTrue(sql.contains("report_etl.report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
+		Assert.assertFalse(sql.contains("report_etl.admission_date BETWEEN :startDate AND :endDate"));
 		Assert.assertFalse(sql.contains("report_etl.closing_date BETWEEN :startDate AND :endDate"));
 	}
 
@@ -151,7 +156,7 @@ public class InsuranceReportEtlSqlTest {
 		Assert.assertTrue(sql.contains("EXISTS (SELECT 1 FROM moh_bill_insurance category_ins"));
 		Assert.assertTrue(sql.contains("LOWER(TRIM(COALESCE(category_ins.category, ''))) = LOWER(:insuranceCategory)"));
 		Assert.assertFalse(sql.contains("report_etl.insurance_id = :insuranceId"));
-		Assert.assertTrue(sql.contains("report_etl.admission_date BETWEEN :startDate AND :endDate"));
+		Assert.assertTrue(sql.contains("report_etl.report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
 	}
 
 	@Test

@@ -40,10 +40,11 @@ public class BillReportEtlSqlTest {
 	}
 
 	@Test
-	public void reportSql_shouldFilterByAdmissionDateAndOptionalInsurance() {
+	public void reportSql_shouldFilterByItemDateMonthAndOptionalInsurance() {
 		String byId = BillReportEtlSql.reportSql(true, false);
-		Assert.assertTrue(byId.contains("admission_date >= :startDate"));
+		Assert.assertTrue(byId.contains("DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
 		Assert.assertTrue(byId.contains("insurance_id = :insuranceId"));
+		Assert.assertFalse(byId.contains("admission_date >= :startDate"));
 		Assert.assertFalse(byId.contains(":insuranceCategory"));
 
 		String byCategory = BillReportEtlSql.reportSql(false, true);
@@ -59,7 +60,7 @@ public class BillReportEtlSqlTest {
 	public void reportCountSql_shouldMirrorReportFilters() {
 		String count = BillReportEtlSql.reportCountSql(true, false, true);
 		Assert.assertTrue(count.contains("SELECT COUNT(*)"));
-		Assert.assertTrue(count.contains("admission_date >= :startDate"));
+		Assert.assertTrue(count.contains("DATE(DATE_FORMAT(item_date, '%Y-%m-01'))"));
 		Assert.assertTrue(count.contains("insurance_id = :insuranceId"));
 		Assert.assertTrue(count.contains(":excludedInsuranceName"));
 		Assert.assertFalse(count.contains("ORDER BY"));
