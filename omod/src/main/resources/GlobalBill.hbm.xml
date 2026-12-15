@@ -17,6 +17,9 @@
 		<property name="closingDate" column="closing_date" />
 		<property name="createdDate" column="created_date" />
 		<property name="closed" column="closed" type="boolean"/>
+		<property name="recoveryLocked" column="recovery_locked" type="boolean"/>
+		<property name="recoveryLockedDate" column="recovery_locked_date" />
+		<property name="recoveryLockReason" column="recovery_lock_reason" type="text"/>
 		<property name="voided" column="voided" type="boolean"/>
 		<property name="voidedDate" column="voided_date" />
 		<property name="voidReason" column="void_reason" type="text" />
@@ -33,6 +36,7 @@
 		<many-to-one name="creator" class="org.openmrs.User" column="creator" />
 		<many-to-one name="closedBy" class="org.openmrs.User" column="closed_by"/>
 		<many-to-one name="editedBy" class="org.openmrs.User" column="edited_by"/>
+		<many-to-one name="recoveryLockedBy" class="org.openmrs.User" column="recovery_locked_by"/>
 
 		<many-to-one name="insurance" class="org.openmrs.module.mohbilling.model.Insurance"
 					 column="insurance_id" unique="false" not-null="true"        cascade="all" />

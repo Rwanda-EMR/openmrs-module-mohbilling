@@ -6,6 +6,7 @@ package org.openmrs.module.mohbilling.web.controller;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.openmrs.api.APIException;
 import org.openmrs.module.mohbilling.GlobalPropertyConfig;
 import org.openmrs.module.mohbilling.businesslogic.*;
 import org.openmrs.module.mohbilling.model.*;
@@ -41,22 +42,30 @@ public class MohBillingBillingFormController extends
 		System.out.println("Consomation id: " + request.getParameter("consommationId"));
 		try {
 			if (request.getParameter("consommationId") != null
-					&& !request.getParameter("consommationId").trim().isEmpty()
-					&& ((ConsommationUtil.getConsommation(Integer.valueOf(request.getParameter("consommationId"))).getPatientBill().getPayments().size()<=0)
-					|| (!ConsommationUtil.getConsommation(Integer.valueOf(request.getParameter("consommationId"))).getGlobalBill().isClosed()))) {
-
-
-				if(request.getParameter("edit")!=null){
-					consommation = ConsommationUtil.getConsommation(Integer.valueOf(request.getParameter("consommationId")));
-					mav.addObject("consommation", consommation);
-
+					&& !request.getParameter("consommationId").trim().isEmpty()) {
+				consommation = ConsommationUtil.getConsommation(
+						Integer.valueOf(request.getParameter("consommationId")));
+				PatientBill patientBill = consommation != null ? consommation.getPatientBill() : null;
+				String lineLock = PatientBillUtil.getLineEditLockReason(patientBill);
+				boolean globalClosed = consommation != null && consommation.getGlobalBill() != null
+						&& consommation.getGlobalBill().isClosed();
+				boolean recoveryLocked = consommation != null && consommation.getGlobalBill() != null
+						&& consommation.getGlobalBill().isRecoveryLocked();
+				if (lineLock == null && !globalClosed) {
+					if (request.getParameter("edit") != null) {
+						mav.addObject("consommation", consommation);
+					}
+				} else {
+					String message;
+					if (lineLock != null) {
+						message = "Impossible to edit this 'FICHE DE CONSOMMATION'. " + lineLock + ".";
+					} else if (recoveryLocked) {
+						message = "Impossible to edit this 'FICHE DE CONSOMMATION'. The global bill is recovery-locked.";
+					} else {
+						message = "Impossible to edit this 'FICHE DE CONSOMMATION'. The global bill has been closed.";
+					}
+					request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR, message);
 				}
-
-			}
-			else if (request.getParameter("consommationId") != null
-					&& !request.getParameter("consommationId").trim().isEmpty()){
-				request.getSession().setAttribute(
-						WebConstants.OPENMRS_ERROR_ATTR,"Impossible to edit this 'FICHE DE CONSOMMATION'. It has a payment or the global bill has been closed..");
 			}
 		} catch(NullPointerException npe){
 			log.error(npe.getMessage());
@@ -68,7 +77,22 @@ public class MohBillingBillingFormController extends
 		Consommation addNew = null;
 		if(request.getParameter("addNew")!=null && !request.getParameter("addNew").equals("")){
 			addNew = ConsommationUtil.getConsommation(Integer.valueOf(request.getParameter("consommationId")));
-			mav.addObject("addNew", addNew);
+			String addLock = PatientBillUtil.getLineEditLockReason(
+					addNew != null ? addNew.getPatientBill() : null);
+			boolean addRecoveryLocked = addNew != null && addNew.getGlobalBill() != null
+					&& addNew.getGlobalBill().isRecoveryLocked();
+			boolean addClosed = addNew != null && addNew.getGlobalBill() != null
+					&& addNew.getGlobalBill().isClosed();
+			if (addLock != null || addRecoveryLocked || addClosed) {
+				String message = addLock != null
+						? "Impossible to add items to this 'FICHE DE CONSOMMATION'. " + addLock + "."
+						: (addRecoveryLocked
+								? "Impossible to add items to this 'FICHE DE CONSOMMATION'. The global bill is recovery-locked."
+								: "Impossible to add items to this 'FICHE DE CONSOMMATION'. The global bill has been closed.");
+				request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR, message);
+			} else {
+				mav.addObject("addNew", addNew);
+			}
 		}
 		String editStr = "";
 		if(request.getParameter("edit")!=null){
@@ -77,7 +101,25 @@ public class MohBillingBillingFormController extends
 		}
 		//>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>create new consommation>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 		if (request.getParameter("save") != null) {
-			consommation = ConsommationUtil.handleSavePatientConsommation(request, mav);
+			try {
+				consommation = ConsommationUtil.handleSavePatientConsommation(request, mav);
+			} catch (APIException e) {
+				// Irembo/payment lock (and similar) — show message instead of an uncaught 500.
+				request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR, e.getMessage());
+				String consommationId = request.getParameter("consommationId");
+				if (consommationId == null || consommationId.trim().isEmpty()) {
+					consommationId = request.getParameter("consomationToAddOn");
+				}
+				if (consommationId != null && !consommationId.trim().isEmpty()) {
+					return new ModelAndView(new RedirectView(
+							"patientBillPayment.form?consommationId=" + consommationId.trim()));
+				}
+				return new ModelAndView(new RedirectView(
+						"billing.form?insurancePolicyId="
+								+ request.getParameter("insurancePolicyId")
+								+ "&ipCardNumber=" + request.getParameter("ipCardNumber")
+								+ "&globalBillId=" + request.getParameter("globalBillId")));
+			}
 			if (null == consommation)
 				new ModelAndView(new RedirectView(
 						"billing.form?insurancePolicyId="

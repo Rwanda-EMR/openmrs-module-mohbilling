@@ -262,7 +262,7 @@ function uncheckAllInClass(className) {
 <td>Consommation # : <b>${consommation.consommationId}(${consommation.department.name})</b>
 </td>
 <td>Global Bill # : <b>${consommation.globalBill.billIdentifier}</b></td>
-<c:if test="${empty consommation.patientBill.payments && !consommation.globalBill.closed}">
+<c:if test="${empty consommation.patientBill.payments && !consommation.globalBill.closed && !consommation.globalBill.recoveryLocked}">
 <openmrs:hasPrivilege privilege="Add Item">
 <td><a href="billing.form?consommationId=${consommation.consommationId}&departmentId=${consommation.department.departmentId}&insurancePolicyId=${param.insurancePolicyId}&ipCardNumber=${insurancePolicy.insuranceCardNo}&globalBillId=${consommation.globalBill.globalBillId}&addNew=true">Add Item</a></td>
 
@@ -270,7 +270,7 @@ function uncheckAllInClass(className) {
 </c:if>
 </tr>
 
-<c:if test="${empty consommation.patientBill.payments && !consommation.globalBill.closed}">
+<c:if test="${!billEditLocked && empty consommation.patientBill.payments && !consommation.globalBill.closed && !consommation.globalBill.recoveryLocked}">
 <openmrs:hasPrivilege privilege="Add Item">
 <tr>
 <td colspan="3">
@@ -514,7 +514,7 @@ Policy Number: <input type="text" name="newCardNumber" size="11"/>
 			<td colspan="2"><div><a href="searchBillPayment.form?paymentId=${payment.billPaymentId}&consommationId=${consommation.consommationId}&type=epson">EPSON Printer</a></div></td>
 			</tr>-->
 		</table>
-		<c:if test="${empty consommation.patientBill.payments && !consommation.globalBill.closed}">
+		<c:if test="${!billEditLocked && empty consommation.patientBill.payments && !consommation.globalBill.closed && !consommation.globalBill.recoveryLocked}">
 		<openmrs:hasPrivilege privilege="Add Item">
 		Private Card Number: <input type="text" name="privateCardNumber" size="11"/>
         <input type="submit" name="billTransferItems" value="Confirm Items transfer" style="min-width: 200px;"/>

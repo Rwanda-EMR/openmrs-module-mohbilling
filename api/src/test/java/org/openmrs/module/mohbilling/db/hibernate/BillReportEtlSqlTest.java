@@ -45,15 +45,18 @@ public class BillReportEtlSqlTest {
 		Assert.assertTrue(byId.contains("DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
 		Assert.assertTrue(byId.contains("insurance_id = :insuranceId"));
 		Assert.assertFalse(byId.contains("admission_date >= :startDate"));
-		Assert.assertFalse(byId.contains(":insuranceCategory"));
+		Assert.assertFalse(byId.contains(":insuranceGroupId"));
 
-		String byCategory = BillReportEtlSql.reportSql(false, true);
-		Assert.assertTrue(byCategory.contains("LOWER(insurance_category) = LOWER(:insuranceCategory)"));
-		Assert.assertFalse(byCategory.contains("insurance_id = :insuranceId"));
+		String byGroup = BillReportEtlSql.reportSql(false, true);
+		Assert.assertTrue(byGroup.contains("AND insurance_id IN (SELECT rc_member.insurance_id "
+				+ "FROM rc_insurance_group_member rc_member WHERE rc_member.rc_insurance_group_id = :insuranceGroupId "
+				+ "AND rc_member.voided = 0)"));
+		Assert.assertFalse(byGroup.contains("insurance_category) ="));
+		Assert.assertFalse(byGroup.contains("insurance_id = :insuranceId"));
 
 		String unfiltered = BillReportEtlSql.reportSql(false, false);
 		Assert.assertFalse(unfiltered.contains("insurance_id = :insuranceId"));
-		Assert.assertFalse(unfiltered.contains(":insuranceCategory"));
+		Assert.assertFalse(unfiltered.contains(":insuranceGroupId"));
 	}
 
 	@Test

@@ -69,7 +69,7 @@ public class MohBillingBillReportController extends ParameterizableViewControlle
 
 		mav.addObject("startDate", startDateStr);
 		mav.addObject("endDate", endDateStr);
-		mav.addObject("selectedInsuranceFilter", insuranceFilterStr);
+		mav.addObject("selectedInsuranceFilter", BillReportUtil.normalizeInsuranceFilterValue(insuranceFilterStr));
 
 		Date startDate = parseDayStart(startDateStr);
 		Date endDate = parseDayEnd(endDateStr);
@@ -126,9 +126,9 @@ public class MohBillingBillReportController extends ParameterizableViewControlle
 		List<BillReportItem> reportRows = BillReportUtil.buildReportItems(startDate, endDate, insuranceFilter);
 		BillReportFacilityHeader facilityHeader = BillReportUtil.buildFacilityHeader();
 		Insurance insurance = insuranceFilter != null ? insuranceFilter.getInsurance() : null;
-		if (insurance == null && insuranceFilter != null && insuranceFilter.getCategory() != null) {
+		if (insurance == null && insuranceFilter != null && insuranceFilter.getGroupId() != null) {
 			insurance = new Insurance();
-			insurance.setName(insuranceFilter.getCategory());
+			insurance.setName(insuranceFilter.getGroupName());
 		}
 
 		log.info("Bill Report Excel export: start=" + startDate + ", end=" + endDate

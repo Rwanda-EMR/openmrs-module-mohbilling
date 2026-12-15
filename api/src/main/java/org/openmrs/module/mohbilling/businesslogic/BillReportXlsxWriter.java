@@ -29,6 +29,7 @@ final class BillReportXlsxWriter {
 			"Date of discharge",
 			"Visit Start Date",
 			"Visit End Date",
+			"Admission Status",
 			"Ward Type",
 			"Voucher ID",
 			"Patient ID",
@@ -146,6 +147,7 @@ final class BillReportXlsxWriter {
 		writeTextCell(writer, c++, rowNumber, FileExporter.formatDate(dayFormat, item.getDischargeDate()), false);
 		writeTextCell(writer, c++, rowNumber, FileExporter.formatDate(dayFormat, item.getVisitStartDate()), false);
 		writeTextCell(writer, c++, rowNumber, FileExporter.formatDate(dayFormat, item.getVisitEndDate()), false);
+		writeTextCell(writer, c++, rowNumber, item.getAdmissionStatus(), false);
 		writeTextCell(writer, c++, rowNumber, item.getWardType(), false);
 		writeTextCell(writer, c++, rowNumber, item.getVoucherId(), true);
 		writeTextCell(writer, c++, rowNumber, item.getPatientId(), true);

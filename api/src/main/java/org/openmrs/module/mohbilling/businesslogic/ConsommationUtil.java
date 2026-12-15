@@ -15,7 +15,6 @@ import javax.servlet.http.HttpServletRequest;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.Date;
 import java.util.List;
 
@@ -141,13 +140,27 @@ public class ConsommationUtil {
 
 		int numberOfServicesClicked=0;
 		String[] billItems = request.getParameterValues("billItem");
+		String consommationToAddOn = request.getParameter("consomationToAddOn");
 		//update quantity on the existing consommation/add new item on the existing consommation
 		if(request.getParameter("consommationId")!=null || request.getParameter("addNew")!=null) {
 			existingConsom = ConsommationUtil.getConsommation(Integer.valueOf(request.getParameter("consommationId")));
+			// Block add/edit/void once Irembo/payment locked or Recovery locked.
+			PatientBillUtil.assertEditableForLineChanges(
+					existingConsom != null ? existingConsom.getPatientBill() : null,
+					existingConsom != null ? existingConsom.getGlobalBill() : globalBill);
 			numberOfServicesClicked = billItems.length;
 		}
-		//add new consommation
+		// Add items onto an existing consommation (billing form uses consomationToAddOn, not consommationId).
+		else if (consommationToAddOn != null && !consommationToAddOn.trim().isEmpty()) {
+			existingConsom = ConsommationUtil.getConsommation(Integer.valueOf(consommationToAddOn.trim()));
+			PatientBillUtil.assertEditableForLineChanges(
+					existingConsom != null ? existingConsom.getPatientBill() : null,
+					existingConsom != null ? existingConsom.getGlobalBill() : globalBill);
+			numberOfServicesClicked = Integer.valueOf(request.getParameter("numberOfServicesClicked"));
+		}
+		// brand-new consommation (new PatientBill will be created later)
 		else if (request.getParameter("consommationId")==null){
+			PatientBillUtil.assertEditableForLineChanges(null, globalBill);
 			existingConsom = new Consommation(globalBill, beneficiary, new Date(), creator, false);
 			numberOfServicesClicked = Integer.valueOf(request
 					.getParameter("numberOfServicesClicked"));
@@ -190,10 +203,7 @@ public class ConsommationUtil {
 
 			}
 			else{
-				if(request.getParameter("consomationToAddOn")!=null && !request.getParameter("consomationToAddOn").equals("")){
-					existingConsom= ConsommationUtil.getConsommation(Integer.valueOf(request.getParameter("consomationToAddOn")));
-					numberOfServicesClicked = Integer.valueOf(request.getParameter("numberOfServicesClicked"));
-
+				if(consommationToAddOn != null && !consommationToAddOn.trim().isEmpty()){
 					if(request.getParameter("billableServiceId_"+i)!=null && request.getParameter("quantity_"+i)!=null && request.getParameter("servicePrice_"+i)!=null) {
 						bs = InsuranceUtil.getValidBillableService(Integer.valueOf(request.getParameter("billableServiceId_" + i)));
 						HopService hopService = HopServiceUtil.getServiceByName(bs.getServiceCategory().getName());
@@ -373,11 +383,24 @@ public class ConsommationUtil {
 	}
 
 	public static void retireItem(PatientServiceBill psb){
+		retireItem(psb, false);
+	}
+
+	/**
+	 * Voids a bill line. By default refuses when Irembo was initiated or the bill
+	 * is paid. Refund confirmation may pass {@code allowWhenIremboOrPaid=true}.
+	 */
+	public static void retireItem(PatientServiceBill psb, boolean allowWhenIremboOrPaid){
+		Consommation consommation = psb != null ? psb.getConsommation() : null;
+		if (!allowWhenIremboOrPaid) {
+			PatientBillUtil.assertEditableForLineChanges(
+					consommation != null ? consommation.getPatientBill() : null,
+					consommation != null ? consommation.getGlobalBill() : null);
+		}
 		psb.setVoided(true);
 		psb.setVoidedBy(Context.getAuthenticatedUser());
 		psb.setVoidReason("removed");
 		psb.setVoidedDate(new Date());
-		Consommation consommation = psb.getConsommation();
 		syncVoidedItemInConsommation(consommation, psb);
 		ConsommationUtil.saveConsommation(consommation);
 		if (consommation != null && consommation.getBeneficiary() != null
@@ -404,9 +427,10 @@ public class ConsommationUtil {
 		}
 
 		BigDecimal totalAmount = calculateNonVoidedItemsTotal(consommation);
-		BigDecimal patientAmount = calculatePatientShare(totalAmount, insurancePolicy);
-		BigDecimal insuranceAmount = calculateInsuranceShare(totalAmount, insurance);
-		BigDecimal thirdPartyAmount = calculateThirdPartyShare(totalAmount, insurancePolicy);
+		BigDecimal[] shares = splitShares(totalAmount, insurancePolicy);
+		BigDecimal patientAmount = shares[0];
+		BigDecimal insuranceAmount = shares[1];
+		BigDecimal thirdPartyAmount = shares[2];
 
 		PatientBill patientBill = consommation.getPatientBill();
 		if (patientBill != null) {
@@ -422,9 +446,9 @@ public class ConsommationUtil {
 
 		ThirdPartyBill thirdPartyBill = consommation.getThirdPartyBill();
 		if (thirdPartyBill != null) {
-			thirdPartyBill.setAmount(thirdPartyAmount != null ? thirdPartyAmount : BigDecimal.ZERO);
+			thirdPartyBill.setAmount(thirdPartyAmount);
 			ThirdPartyBillUtil.saveThirdPartyBill(thirdPartyBill);
-		} else if (thirdPartyAmount != null && thirdPartyAmount.compareTo(BigDecimal.ZERO) > 0) {
+		} else if (thirdPartyAmount.compareTo(BigDecimal.ZERO) > 0) {
 			ThirdPartyBill created = ThirdPartyBillUtil.createThirdPartyBill(insurancePolicy, totalAmount);
 			consommation.setThirdPartyBill(created);
 			saveConsommation(consommation);
@@ -437,70 +461,58 @@ public class ConsommationUtil {
 		}
 	}
 
-	private static BigDecimal calculatePatientShare(BigDecimal totalAmount, InsurancePolicy insurancePolicy) {
-		if (totalAmount == null) {
-			return BigDecimal.ZERO;
+	/**
+	 * Patient / insurance / third-party shares for a 100% total on this policy.
+	 * Patient receives the remainder so shares sum to the total (no residual).
+	 *
+	 * @return [patientAmount, insuranceAmount, thirdPartyAmount]
+	 */
+	public static BigDecimal[] splitShares(BigDecimal totalAmount, InsurancePolicy insurancePolicy) {
+		if (insurancePolicy == null || insurancePolicy.getInsurance() == null) {
+			return new BigDecimal[] { BillAmountUtil.money(totalAmount), BillAmountUtil.money(BigDecimal.ZERO),
+					BillAmountUtil.money(BigDecimal.ZERO) };
 		}
-		InsuranceRate validRate = insurancePolicy.getInsurance().getRateOnDate(new Date());
-		if (insurancePolicy.getInsurance().getCurrentRate() != null
-				&& insurancePolicy.getInsurance().getCurrentRate().getFlatFee() != null
-				&& insurancePolicy.getInsurance().getCurrentRate().getFlatFee().compareTo(BigDecimal.ZERO) > 0) {
-			return BigDecimal.ZERO;
-		}
-		float rateToPay;
-		ThirdParty thirdParty = insurancePolicy.getThirdParty();
-		if (thirdParty == null) {
-			rateToPay = 100 - validRate.getRate();
-		} else {
-			rateToPay = (100 - validRate.getRate()) - thirdParty.getRate();
-		}
-		return totalAmount.multiply(BigDecimal.valueOf(rateToPay / 100d));
-	}
-
-	private static BigDecimal calculateInsuranceShare(BigDecimal totalAmount, Insurance insurance) {
-		if (totalAmount == null || insurance == null) {
-			return BigDecimal.ZERO;
-		}
+		Insurance insurance = insurancePolicy.getInsurance();
 		InsuranceRate validRate = insurance.getRateOnDate(new Date());
-		if (validRate == null) {
-			return BigDecimal.ZERO;
+		Float insuranceRate = validRate != null ? validRate.getRate() : null;
+		BigDecimal flatFee = null;
+		if (insurance.getCurrentRate() != null) {
+			flatFee = insurance.getCurrentRate().getFlatFee();
 		}
-		return totalAmount.multiply(BigDecimal.valueOf(validRate.getRate() / 100d));
+		Float thirdPartyRate = null;
+		if (insurancePolicy.getThirdParty() != null) {
+			thirdPartyRate = insurancePolicy.getThirdParty().getRate();
+		}
+		return BillAmountUtil.splitShares(totalAmount, insuranceRate, thirdPartyRate, flatFee);
 	}
 
-	private static BigDecimal calculateThirdPartyShare(BigDecimal totalAmount, InsurancePolicy insurancePolicy) {
-		if (totalAmount == null || insurancePolicy == null || insurancePolicy.getThirdParty() == null) {
-			return null;
-		}
-		return totalAmount.multiply(BigDecimal.valueOf(insurancePolicy.getThirdParty().getRate() / 100d));
-	}
-
-	private static BigDecimal calculateNonVoidedItemsTotal(Consommation consommation) {
+	/**
+	 * Sum of non-voided PSB line totals (qty × unitPrice), money-scaled.
+	 */
+	public static BigDecimal calculateNonVoidedItemsTotal(Consommation consommation) {
 		BigDecimal total = BigDecimal.ZERO;
 		if (consommation == null || consommation.getBillItems() == null) {
-			return total;
+			return BillAmountUtil.money(total);
 		}
 
 		for (PatientServiceBill item : consommation.getBillItems()) {
 			if (item == null || Boolean.TRUE.equals(item.getVoided())) {
 				continue;
 			}
-			BigDecimal quantity = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ZERO;
-			BigDecimal unitPrice = item.getUnitPrice() != null ? item.getUnitPrice() : BigDecimal.ZERO;
-			total = total.add(quantity.multiply(unitPrice));
+			total = total.add(BillAmountUtil.lineTotal(item.getUnitPrice(), item.getQuantity()));
 		}
-		return total;
+		return BillAmountUtil.money(total);
 	}
 
 	private static BigDecimal calculateGlobalBillNonVoidedTotal(GlobalBill globalBill) {
 		BigDecimal total = BigDecimal.ZERO;
 		if (globalBill == null) {
-			return total;
+			return BillAmountUtil.money(total);
 		}
 
 		List<Consommation> consommations = getConsommationsByGlobalBill(globalBill);
 		if (consommations == null) {
-			return total;
+			return BillAmountUtil.money(total);
 		}
 
 		for (Consommation consommation : consommations) {
@@ -509,7 +521,7 @@ public class ConsommationUtil {
 			}
 			total = total.add(calculateNonVoidedItemsTotal(consommation));
 		}
-		return total;
+		return BillAmountUtil.money(total);
 	}
 
 	private static void syncVoidedItemInConsommation(Consommation consommation, PatientServiceBill voidedItem) {

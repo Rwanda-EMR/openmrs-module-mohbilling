@@ -18,4 +18,13 @@ public class ReconciliationBillSummarySqlTest {
 		Assert.assertFalse(ReconciliationBillSummarySql.billTotalsByGlobalBillIdsSql().contains("admission_date"));
 		Assert.assertTrue(ReconciliationBillSummarySql.insuranceTotalsByGlobalBillIdsSql().contains("total_patient"));
 	}
+
+	@Test
+	public void globalBillSql_findsOneVoucherInAnyMonth() {
+		String sql = ReconciliationBillSummarySql.globalBillSql();
+		Assert.assertTrue(sql.contains("WHERE global_bill_id = :globalBillId AND global_bill_id IS NOT NULL"));
+		Assert.assertFalse(sql.contains(":startDate"));
+		Assert.assertFalse(sql.contains(":insuranceGroupId"));
+		Assert.assertTrue(sql.contains("recovery_locked"));
+	}
 }

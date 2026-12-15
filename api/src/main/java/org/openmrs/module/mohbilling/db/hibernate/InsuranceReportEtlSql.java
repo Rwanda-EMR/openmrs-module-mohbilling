@@ -118,27 +118,26 @@ final class InsuranceReportEtlSql {
 	/**
 	 * Extract query for the Insurance Report UI/Excel download.
 	 * <p>
-	 * When {@code filterByCategory} is true, includes every insurer whose
-	 * {@code moh_bill_insurance.category} matches {@code :insuranceCategory} (same
-	 * MUTUELLE/RSSB combine as Bill Report). Category takes precedence over id filter.
+	 * When {@code filterByGroup} is true, includes every active member of the Recovery insurance group
+	 * {@code :insuranceGroupId} (same grouping as Bill Report). The group takes precedence over the id filter.
 	 */
 	static String reportSql(boolean filterByInsurance) {
 		return reportSql(filterByInsurance, false);
 	}
 
-	static String reportSql(boolean filterByInsuranceId, boolean filterByCategory) {
-		return reportSql(filterByInsuranceId, filterByCategory, false);
+	static String reportSql(boolean filterByInsuranceId, boolean filterByGroup) {
+		return reportSql(filterByInsuranceId, filterByGroup, false);
 	}
 
 	/** Distinct global bills matching the report filters (paging total). */
-	static String reportGlobalBillCountSql(boolean filterByInsuranceId, boolean filterByCategory) {
-		return reportGlobalBillCountSql(filterByInsuranceId, filterByCategory, false);
+	static String reportGlobalBillCountSql(boolean filterByInsuranceId, boolean filterByGroup) {
+		return reportGlobalBillCountSql(filterByInsuranceId, filterByGroup, false);
 	}
 
-	static String reportGlobalBillCountSql(boolean filterByInsuranceId, boolean filterByCategory,
+	static String reportGlobalBillCountSql(boolean filterByInsuranceId, boolean filterByGroup,
 			boolean filterAllowedIds) {
 		return "SELECT COUNT(DISTINCT report_etl.global_bill_id) FROM " + TABLE + " report_etl WHERE "
-				+ insurancePredicate("report_etl", filterByInsuranceId, filterByCategory, filterAllowedIds)
+				+ insurancePredicate("report_etl", filterByInsuranceId, filterByGroup, filterAllowedIds)
 				+ reportPeriodMonthPredicate("report_etl");
 	}
 
@@ -155,24 +154,33 @@ final class InsuranceReportEtlSql {
 	 * When {@code pagedByGlobalBill} is true, only rows of one page of global bills are returned
 	 * ({@code :pageLimit} bills from {@code :pageOffset}), so every month slice of a bill stays together.
 	 */
-	static String reportSql(boolean filterByInsuranceId, boolean filterByCategory, boolean pagedByGlobalBill) {
-		return reportSql(filterByInsuranceId, filterByCategory, pagedByGlobalBill, false);
+	static String reportSql(boolean filterByInsuranceId, boolean filterByGroup, boolean pagedByGlobalBill) {
+		return reportSql(filterByInsuranceId, filterByGroup, pagedByGlobalBill, false);
 	}
 
-	static String reportSql(boolean filterByInsuranceId, boolean filterByCategory, boolean pagedByGlobalBill,
+	static String reportSql(boolean filterByInsuranceId, boolean filterByGroup, boolean pagedByGlobalBill,
 			boolean filterAllowedIds) {
-		String insurancePredicate = insurancePredicate("report_etl", filterByInsuranceId, filterByCategory,
+		String insurancePredicate = insurancePredicate("report_etl", filterByInsuranceId, filterByGroup,
 				filterAllowedIds);
 		String pagePredicate = "";
 		if (pagedByGlobalBill) {
 			pagePredicate = "AND report_etl.global_bill_id IN (SELECT page_ids.global_bill_id FROM ("
 					+ "SELECT page_etl.global_bill_id FROM " + TABLE + " page_etl WHERE "
-					+ insurancePredicate("page_etl", filterByInsuranceId, filterByCategory, filterAllowedIds)
+					+ insurancePredicate("page_etl", filterByInsuranceId, filterByGroup, filterAllowedIds)
 					+ reportPeriodMonthPredicate("page_etl")
 					+ "GROUP BY page_etl.global_bill_id "
 					+ "ORDER BY MIN(page_etl.closing_date), page_etl.global_bill_id "
 					+ "LIMIT :pageLimit OFFSET :pageOffset) page_ids) ";
 		}
+		return reportSelectSql(insurancePredicate + reportPeriodMonthPredicate("report_etl") + pagePredicate);
+	}
+
+	/** Every month slice of one voucher ({@code :globalBillId}), same columns as {@link #reportSql}. */
+	static String reportByGlobalBillSql() {
+		return reportSelectSql("report_etl.global_bill_id = :globalBillId ");
+	}
+
+	private static String reportSelectSql(String where) {
 		return "SELECT report_etl.admission_date, report_etl.closing_date, report_etl.beneficiary_name, "
 					+ "report_etl.household_head_name, report_etl.family_code, report_etl.beneficiary_level, "
 					+ "report_etl.card_number, report_etl.company_name, report_etl.insurance_name, "
@@ -187,20 +195,15 @@ final class InsuranceReportEtlSql {
 					+ "report_etl.formalites_administratives AS `FORMALITES ADMINISTRATIVES`, "
 					+ "report_etl.imaging AS IMAGING, report_etl.procedures AS `PROCED.`, report_etl.total_100, "
 					+ "report_etl.total_insurance, report_etl.total_patient FROM " + TABLE + " report_etl "
-					+ "WHERE " + insurancePredicate
-					+ reportPeriodMonthPredicate("report_etl")
-					+ pagePredicate
+					+ "WHERE " + where
 					+ "ORDER BY report_etl.closing_date, report_etl.global_bill_id, report_etl.report_period_month";
 	}
 
-	private static String insurancePredicate(String alias, boolean filterByInsuranceId, boolean filterByCategory,
+	private static String insurancePredicate(String alias, boolean filterByInsuranceId, boolean filterByGroup,
 			boolean filterAllowedIds) {
 		StringBuilder predicate = new StringBuilder();
-		if (filterByCategory) {
-			// Join-free EXISTS so the SELECT list and export mapping stay unchanged.
-			predicate.append("EXISTS (SELECT 1 FROM moh_bill_insurance category_ins ")
-					.append("WHERE category_ins.insurance_id = ").append(alias).append(".insurance_id ")
-					.append("AND LOWER(TRIM(COALESCE(category_ins.category, ''))) = LOWER(:insuranceCategory)) AND ");
+		if (filterByGroup) {
+			predicate.append(InsuranceGroupSql.memberOf(alias + ".insurance_id")).append("AND ");
 		} else if (filterByInsuranceId) {
 			predicate.append(alias).append(".insurance_id = :insuranceId AND ");
 		}
@@ -322,7 +325,11 @@ final class InsuranceReportEtlSql {
 				.append(categorySum("imaging", "IMAGING")).append(", ")
 				.append(categorySum("procedures", "PROCEDURES")).append(", ")
 				.append("SUM(lined.amount) AS total_100, ")
-				.append("SUM(ROUND(lined.amount * COALESCE(period_rate.rate, 0) / 100, 0)) AS rate_share ")
+				// Cast rate to DECIMAL: moh_bill_insurance_rate.rate is FLOAT; amount*rate/100 in
+				// floating point can ROUND down (e.g. 2905*90/100 → 2614.499… → 2614) while Bill
+				// Report BigDecimal line shares stay at 2615 — leaving a permanent ±1 RWF gap that
+				// Refresh ETL rebuilds but never clears.
+				.append("SUM(ROUND(lined.amount * CAST(COALESCE(period_rate.rate, 0) AS DECIMAL(12, 4)) / 100, 0)) AS rate_share ")
 				.append("FROM (").append(lines).append(") lined ")
 				.append("JOIN (SELECT global_bill_id, report_period_month, ")
 				.append("MIN(item_created) AS min_created, MAX(item_created) AS max_created FROM (")

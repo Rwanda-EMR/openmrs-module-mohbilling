@@ -121,6 +121,12 @@ public class BillingConstants {
 	public static final String GLOBAL_PROPERTY_IREMBO_MINIMUM_PAYMENT = "mohbilling.irembopay.minimumpayment";
 	public static final String GLOBAL_PROPERTY_IREMBO_SCHEDULER_ENABLED = "mohbilling.irembopay.scheduler.enabled";
 	public static final String GLOBAL_PROPERTY_IREMBO_SCHEDULER_INTERVAL_SECONDS = "mohbilling.irembopay.scheduler.intervalSeconds";
+	public static final String GLOBAL_PROPERTY_IREMBO_CHECKER_USERNAME = "mohbilling.iremboChecker.username";
+	public static final String GLOBAL_PROPERTY_IREMBO_CHECKER_PASSWORD = "mohbilling.iremboChecker.password";
+	public static final String GLOBAL_PROPERTY_IREMBO_CHECKER_PUBLIC_IP = "mohbilling.iremboChecker.publicIp";
+	public static final String GLOBAL_PROPERTY_HIE_URL = "rwandaemr.hie.url";
+	/** Defined by the reconciliation app; required to change rc_insurance_group rows. */
+	public static final String PRIVILEGE_MANAGE_INSURANCE_GROUPS = "Task: reconciliationapp.manageInsuranceGroups";
 	public static final String GLOBAL_PROPERTY_INSURANCE_REPORT_ETL_SCHEDULER_ENABLED =
 			"mohbilling.insuranceReportEtl.scheduler.enabled";
 	public static final String GLOBAL_PROPERTY_INSURANCE_REPORT_ETL_SCHEDULER_INTERVAL_SECONDS =

@@ -11,21 +11,31 @@ final class ReconciliationBillSummarySql {
 	private ReconciliationBillSummarySql() {
 	}
 
-	static String countSql(boolean filterInsuranceId, boolean filterCategory) {
-		return countSql(filterInsuranceId, filterCategory, false);
+	static String countSql(boolean filterInsuranceId, boolean filterGroup) {
+		return countSql(filterInsuranceId, filterGroup, false);
 	}
 
-	static String countSql(boolean filterInsuranceId, boolean filterCategory, boolean filterAllowedIds) {
+	static String countSql(boolean filterInsuranceId, boolean filterGroup, boolean filterAllowedIds) {
 		return "SELECT COUNT(DISTINCT global_bill_id) FROM " + BILL_ETL + " "
-				+ billWhereSql(filterInsuranceId, filterCategory, filterAllowedIds);
+				+ billWhereSql(filterInsuranceId, filterGroup, filterAllowedIds);
 	}
 
-	static String pageSql(boolean filterInsuranceId, boolean filterCategory) {
-		return pageSql(filterInsuranceId, filterCategory, false);
+	static String pageSql(boolean filterInsuranceId, boolean filterGroup) {
+		return pageSql(filterInsuranceId, filterGroup, false);
 	}
 
-	static String pageSql(boolean filterInsuranceId, boolean filterCategory, boolean filterAllowedIds) {
-		String windowIds = globalBillIdsInWindowSql(filterInsuranceId, filterCategory, filterAllowedIds);
+	static String pageSql(boolean filterInsuranceId, boolean filterGroup, boolean filterAllowedIds) {
+		return pageSql(billWhereSql(filterInsuranceId, filterGroup, filterAllowedIds));
+	}
+
+	/** One voucher's summary row over every month, for the Recovery voucher search ({@code :globalBillId}). */
+	static String globalBillSql() {
+		return pageSql("WHERE global_bill_id = :globalBillId ");
+	}
+
+	private static String pageSql(String billWhere) {
+		String windowIds = "SELECT DISTINCT global_bill_id FROM " + BILL_ETL + " " + billWhere
+				+ "AND global_bill_id IS NOT NULL";
 		return "SELECT bill.global_bill_id AS global_bill_id, "
 				+ "COALESCE(gb.admission_id, bill.admission_id) AS admission_id, "
 				+ "bill.voucher_id AS voucher_id, "
@@ -54,7 +64,7 @@ final class ReconciliationBillSummarySql {
 				+ "MIN(admission_date) AS admission_date, "
 				+ "MAX(discharge_date) AS discharge_date "
 				+ "FROM " + BILL_ETL + " "
-				+ billWhereSql(filterInsuranceId, filterCategory, filterAllowedIds)
+				+ billWhere
 				+ "AND global_bill_id IS NOT NULL "
 				+ "GROUP BY global_bill_id"
 				+ ") bill "
@@ -127,13 +137,6 @@ final class ReconciliationBillSummarySql {
 				+ "GROUP BY global_bill_id";
 	}
 
-	private static String globalBillIdsInWindowSql(boolean filterInsuranceId, boolean filterCategory,
-			boolean filterAllowedIds) {
-		return "SELECT DISTINCT global_bill_id FROM " + BILL_ETL + " "
-				+ billWhereSql(filterInsuranceId, filterCategory, filterAllowedIds)
-				+ "AND global_bill_id IS NOT NULL";
-	}
-
 	/**
 	 * Per-global-bill facts explaining Bill vs Insurance ETL differences. Source line rules mirror
 	 * both ETLs: non-voided, non-DCP ({@code item_type <> 2}) lines with a {@code created_date}.
@@ -173,13 +176,13 @@ final class ReconciliationBillSummarySql {
 				+ "FROM moh_bill_global_bill gb WHERE gb.global_bill_id IN (:globalBillIds)";
 	}
 
-	private static String billWhereSql(boolean filterInsuranceId, boolean filterCategory, boolean filterAllowedIds) {
+	private static String billWhereSql(boolean filterInsuranceId, boolean filterGroup, boolean filterAllowedIds) {
 		StringBuilder sql = new StringBuilder();
 		sql.append("WHERE item_date IS NOT NULL ")
 				.append("AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) ")
 				.append("AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) ");
-		if (filterCategory) {
-			sql.append("AND LOWER(insurance_category) = LOWER(:insuranceCategory) ");
+		if (filterGroup) {
+			sql.append("AND ").append(InsuranceGroupSql.memberOf("insurance_id"));
 		} else if (filterInsuranceId) {
 			sql.append("AND insurance_id = :insuranceId ");
 		}

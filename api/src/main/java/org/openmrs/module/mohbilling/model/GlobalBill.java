@@ -36,6 +36,15 @@ public class GlobalBill {
 
 	private Boolean closed = Boolean.FALSE;;
 
+	/** When true, Recovery has locked this bill for verification; billing must not add/edit lines. */
+	private Boolean recoveryLocked = Boolean.FALSE;
+
+	private User recoveryLockedBy;
+
+	private Date recoveryLockedDate;
+
+	private String recoveryLockReason;
+
 	private Boolean voided = false;
 
 	private User voidedBy;
@@ -252,6 +261,42 @@ public class GlobalBill {
 	 */
 	public void setClosedBy(User closedBy) {
 		this.closedBy = closedBy;
+	}
+
+	public Boolean getRecoveryLocked() {
+		return recoveryLocked;
+	}
+
+	public Boolean isRecoveryLocked() {
+		return Boolean.TRUE.equals(recoveryLocked);
+	}
+
+	public void setRecoveryLocked(Boolean recoveryLocked) {
+		this.recoveryLocked = recoveryLocked;
+	}
+
+	public User getRecoveryLockedBy() {
+		return recoveryLockedBy;
+	}
+
+	public void setRecoveryLockedBy(User recoveryLockedBy) {
+		this.recoveryLockedBy = recoveryLockedBy;
+	}
+
+	public Date getRecoveryLockedDate() {
+		return recoveryLockedDate;
+	}
+
+	public void setRecoveryLockedDate(Date recoveryLockedDate) {
+		this.recoveryLockedDate = recoveryLockedDate;
+	}
+
+	public String getRecoveryLockReason() {
+		return recoveryLockReason;
+	}
+
+	public void setRecoveryLockReason(String recoveryLockReason) {
+		this.recoveryLockReason = recoveryLockReason;
 	}
 
 	/**

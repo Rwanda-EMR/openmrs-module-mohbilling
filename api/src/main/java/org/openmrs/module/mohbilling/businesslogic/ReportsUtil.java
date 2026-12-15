@@ -849,11 +849,11 @@ public class ReportsUtil {
     }
 
 	/**
-	 * Insurance Report extract. Pass {@code insuranceCategory} (e.g. MUTUELLE/RSSB) to
-	 * combine all insurers in that category; otherwise filter by {@code insuranceId} or all.
+	 * Insurance Report extract. Pass {@code insuranceGroupId} (e.g. the MUTUELLE group) to
+	 * combine all insurers in that group; otherwise filter by {@code insuranceId} or all.
 	 */
-	public static InsuranceReport getPatientServiceBillReport(Integer insuranceId, String insuranceCategory,
+	public static InsuranceReport getPatientServiceBillReport(Integer insuranceId, Integer insuranceGroupId,
 			Date startDate, Date endDate) {
-		return getService().getBillItemsReportByCategory(insuranceId, insuranceCategory, startDate, endDate);
+		return getService().getBillItemsReportByCategory(insuranceId, insuranceGroupId, startDate, endDate);
 	}
 }

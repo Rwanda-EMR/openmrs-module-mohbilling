@@ -35,6 +35,7 @@ import org.openmrs.module.mohbilling.model.FacilityServicePrice;
 import org.openmrs.module.mohbilling.model.GlobalBill;
 import org.openmrs.module.mohbilling.model.Insurance;
 import org.openmrs.module.mohbilling.model.InsurancePolicy;
+import org.openmrs.module.mohbilling.model.InsuranceReportGroup;
 import org.openmrs.module.mohbilling.model.InsuranceRate;
 import org.openmrs.module.mohbilling.model.PatientServiceBill;
 import org.openmrs.module.mohbilling.service.BillingService;
@@ -74,10 +75,8 @@ public final class BillReportUtil {
 	private static final Pattern DIAGNOSIS_NAME_WITH_PAREN_CODE =
 			Pattern.compile("^(.+?)\\s*\\(\\s*([A-Za-z0-9][A-Za-z0-9./]*)\\s*\\)\\s*$");
 
-	/** Insurance categories shown as one combined option (all policies under that category). */
-	private static final List<String> COMBINED_INSURANCE_CATEGORIES = Collections.unmodifiableList(
-			Arrays.asList("MUTUELLE", "RSSB"));
-
+	public static final String FILTER_PREFIX_GROUP = "group:";
+	/** Legacy filter links; resolved to the insurance group with the same name. */
 	private static final String FILTER_PREFIX_CATEGORY = "category:";
 	private static final String FILTER_PREFIX_ID = "id:";
 
@@ -354,11 +353,11 @@ public final class BillReportUtil {
 	}
 
 	/**
-	 * Dropdown options for Bill Report insurance filter.
-	 * MUTUELLE and RSSB are one option each (by category); all other insurances
-	 * are listed individually by name.
+	 * Dropdown options for Bill Report and Insurance Report insurance filters.
+	 * Each Recovery insurance group with at least one listed member is one option;
+	 * insurers outside every group are listed individually by name.
 	 *
-	 * @return maps with keys {@code value} (e.g. {@code category:MUTUELLE} / {@code id:12})
+	 * @return maps with keys {@code value} (e.g. {@code group:3} / {@code id:12})
 	 *         and {@code label}
 	 */
 	public static List<Map<String, String>> buildInsuranceFilterOptions() {
@@ -368,28 +367,39 @@ public final class BillReportUtil {
 		}
 
 		String hiddenInsuranceName = InsuranceUtil.getHiddenInsuranceName();
-		Set<String> presentCombinedCategories = new HashSet<>();
-		List<Insurance> individual = new ArrayList<>();
+		Set<Integer> listedInsuranceIds = new HashSet<>();
 		for (Insurance insurance : all) {
-			if (insurance == null || Boolean.TRUE.equals(insurance.isVoided())
+			if (insurance == null || insurance.getInsuranceId() == null || Boolean.TRUE.equals(insurance.isVoided())
 					|| InsuranceUtil.isInsurance(insurance, hiddenInsuranceName)) {
 				continue;
 			}
-			String category = StringUtils.trimToEmpty(insurance.getCategory());
-			if (isCombinedInsuranceCategory(category)) {
-				presentCombinedCategories.add(category.toUpperCase(Locale.ROOT));
-			} else {
-				individual.add(insurance);
-			}
+			listedInsuranceIds.add(insurance.getInsuranceId());
 		}
 
 		List<Map<String, String>> options = new ArrayList<>();
-		for (String category : COMBINED_INSURANCE_CATEGORIES) {
-			if (presentCombinedCategories.contains(category)) {
+		Set<Integer> groupedInsuranceIds = new HashSet<>();
+		for (InsuranceReportGroup group : getService().getInsuranceReportGroups(false)) {
+			groupedInsuranceIds.addAll(group.getInsuranceIds());
+			boolean hasListedMember = false;
+			for (Integer insuranceId : group.getInsuranceIds()) {
+				if (listedInsuranceIds.contains(insuranceId)) {
+					hasListedMember = true;
+					break;
+				}
+			}
+			if (hasListedMember) {
 				Map<String, String> option = new LinkedHashMap<>();
-				option.put("value", FILTER_PREFIX_CATEGORY + category);
-				option.put("label", category);
+				option.put("value", FILTER_PREFIX_GROUP + group.getId());
+				option.put("label", group.getName());
 				options.add(option);
+			}
+		}
+
+		List<Insurance> individual = new ArrayList<>();
+		for (Insurance insurance : all) {
+			if (insurance != null && listedInsuranceIds.contains(insurance.getInsuranceId())
+					&& !groupedInsuranceIds.contains(insurance.getInsuranceId())) {
+				individual.add(insurance);
 			}
 		}
 
@@ -414,33 +424,43 @@ public final class BillReportUtil {
 		return options;
 	}
 
-	private static boolean isCombinedInsuranceCategory(String category) {
-		if (StringUtils.isBlank(category)) {
-			return false;
+	/**
+	 * Canonical filter value: {@code category:NAME} links saved before insurance groups existed
+	 * become {@code group:ID} of the active group with that name; other values pass through.
+	 */
+	public static String normalizeInsuranceFilterValue(String filterValue) {
+		if (StringUtils.isBlank(filterValue)) {
+			return filterValue;
 		}
-		for (String combined : COMBINED_INSURANCE_CATEGORIES) {
-			if (combined.equalsIgnoreCase(category.trim())) {
-				return true;
-			}
+		String value = filterValue.trim();
+		if (!value.startsWith(FILTER_PREFIX_CATEGORY)) {
+			return value;
 		}
-		return false;
+		InsuranceReportGroup group = getService()
+				.getInsuranceReportGroupByName(value.substring(FILTER_PREFIX_CATEGORY.length()));
+		return group != null ? FILTER_PREFIX_GROUP + group.getId() : null;
 	}
 
 	/**
-	 * Resolves a Bill Report insurance filter value into either a category or a
+	 * Resolves a Bill Report insurance filter value into either an insurance group or a
 	 * specific insurance. Exactly one of the returned fields is set (or both null
 	 * for "all").
 	 */
 	public static InsuranceFilter resolveInsuranceFilter(String filterValue) {
 		InsuranceFilter filter = new InsuranceFilter();
-		if (StringUtils.isBlank(filterValue)) {
+		String value = normalizeInsuranceFilterValue(filterValue);
+		if (StringUtils.isBlank(value)) {
 			return filter;
 		}
-		String value = filterValue.trim();
-		if (value.startsWith(FILTER_PREFIX_CATEGORY)) {
-			String category = value.substring(FILTER_PREFIX_CATEGORY.length()).trim();
-			if (StringUtils.isNotBlank(category)) {
-				filter.category = category.toUpperCase(Locale.ROOT);
+		if (value.startsWith(FILTER_PREFIX_GROUP)) {
+			try {
+				InsuranceReportGroup group = getService().getInsuranceReportGroup(
+						Integer.valueOf(value.substring(FILTER_PREFIX_GROUP.length()).trim()));
+				if (group != null && !group.isVoided()) {
+					filter.group = group;
+				}
+			} catch (NumberFormatException e) {
+				log.warn("Invalid insurance group filter: " + filterValue);
 			}
 			return filter;
 		}
@@ -465,14 +485,22 @@ public final class BillReportUtil {
 	/** Parsed Bill Report insurance dropdown selection. */
 	public static final class InsuranceFilter {
 		private Insurance insurance;
-		private String category;
+		private InsuranceReportGroup group;
 
 		public Insurance getInsurance() {
 			return insurance;
 		}
 
-		public String getCategory() {
-			return category;
+		public InsuranceReportGroup getGroup() {
+			return group;
+		}
+
+		public Integer getGroupId() {
+			return group != null ? group.getId() : null;
+		}
+
+		public String getGroupName() {
+			return group != null ? group.getName() : null;
 		}
 	}
 
@@ -497,11 +525,11 @@ public final class BillReportUtil {
 		int safePageSize = pageSize > 0 ? pageSize : DEFAULT_WEB_PAGE_SIZE;
 		int safePage = page > 0 ? page : 1;
 		Insurance insurance = insuranceFilter != null ? insuranceFilter.getInsurance() : null;
-		String category = insuranceFilter != null ? insuranceFilter.getCategory() : null;
+		Integer groupId = insuranceFilter != null ? insuranceFilter.getGroupId() : null;
 		Integer insuranceId = insurance != null ? insurance.getInsuranceId() : null;
 		String excludedInsuranceName = InsuranceUtil.getHiddenInsuranceName();
 
-		int totalCount = getService().countBillReportFromEtl(startDate, endDate, insuranceId, category,
+		int totalCount = getService().countBillReportFromEtl(startDate, endDate, insuranceId, groupId,
 				excludedInsuranceName);
 		if (totalCount <= 0) {
 			return new PagedDisplayRows(Collections.emptyList(), 0, safePage, safePageSize);
@@ -511,7 +539,7 @@ public final class BillReportUtil {
 			safePage = totalPages;
 		}
 		int firstResult = (safePage - 1) * safePageSize;
-		List<BillReportItem> items = getService().getBillReportFromEtl(startDate, endDate, insuranceId, category,
+		List<BillReportItem> items = getService().getBillReportFromEtl(startDate, endDate, insuranceId, groupId,
 				excludedInsuranceName, firstResult, safePageSize);
 		if (items == null || items.isEmpty()) {
 			return new PagedDisplayRows(Collections.emptyList(), totalCount, safePage, safePageSize);
@@ -2626,10 +2654,10 @@ public final class BillReportUtil {
 	public static List<BillReportItem> buildReportItems(Date startDate, Date endDate,
 			InsuranceFilter insuranceFilter) {
 		Insurance insurance = insuranceFilter != null ? insuranceFilter.getInsurance() : null;
-		String category = insuranceFilter != null ? insuranceFilter.getCategory() : null;
+		Integer groupId = insuranceFilter != null ? insuranceFilter.getGroupId() : null;
 		Integer insuranceId = insurance != null ? insurance.getInsuranceId() : null;
 		String excludedInsuranceName = InsuranceUtil.getHiddenInsuranceName();
-		List<BillReportItem> rows = getService().getBillReportFromEtl(startDate, endDate, insuranceId, category,
+		List<BillReportItem> rows = getService().getBillReportFromEtl(startDate, endDate, insuranceId, groupId,
 				excludedInsuranceName, null, null);
 		if (rows == null || rows.isEmpty()) {
 			return Collections.emptyList();

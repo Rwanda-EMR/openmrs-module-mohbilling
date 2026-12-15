@@ -129,7 +129,7 @@ public class MohBillingRefundFormController  extends ParameterizableViewControll
 						ri.getPaidItem().setVoidedBy(Context.getAuthenticatedUser());
 						ri.getPaidItem().setVoidReason("Item Refunded");
 						BillPaymentUtil.createPaidServiceBill(ri.getPaidItem());
-						ConsommationUtil.retireItem(ri.getPaidItem().getBillItem());
+						ConsommationUtil.retireItem(ri.getPaidItem().getBillItem(), true);
 					}
 				}
 			}

@@ -20,7 +20,8 @@ public class InsuranceReportEtlSqlTest {
 		Assert.assertTrue(sql.contains("MAX(lined.item_created) AS max_created"));
 		Assert.assertTrue(sql.contains("GROUP BY lined.global_bill_id, lined.report_period_month"));
 		Assert.assertTrue(sql.contains("ROUND(COALESCE(psb.quantity, 1) * COALESCE(psb.unit_price, 0), 0) AS amount"));
-		Assert.assertTrue(sql.contains("SUM(ROUND(lined.amount * COALESCE(period_rate.rate, 0) / 100, 0)) AS rate_share"));
+		Assert.assertTrue(sql.contains(
+				"SUM(ROUND(lined.amount * CAST(COALESCE(period_rate.rate, 0) AS DECIMAL(12, 4)) / 100, 0)) AS rate_share"));
 		Assert.assertTrue(sql.contains("FIND_IN_SET(CAST(psb.service_id AS CHAR), :imagingServiceIds)"));
 		Assert.assertTrue(sql.contains("FIND_IN_SET(CAST(psb.service_id AS CHAR), :procedureServiceIds)"));
 		Assert.assertTrue(sql.contains("insurance_name"));
@@ -136,7 +137,7 @@ public class InsuranceReportEtlSqlTest {
 		Assert.assertFalse(sql.contains("JOIN moh_bill_insurance"));
 		Assert.assertFalse(sql.contains("JOIN patient_identifier"));
 		Assert.assertFalse(sql.contains(":primaryIdentifierTypeId"));
-		Assert.assertFalse(sql.contains(":insuranceCategory"));
+		Assert.assertFalse(sql.contains(":insuranceGroupId"));
 	}
 
 	@Test
@@ -150,21 +151,23 @@ public class InsuranceReportEtlSqlTest {
 	}
 
 	@Test
-	public void reportSql_shouldFilterByCombinedInsuranceCategory() {
+	public void reportSql_shouldFilterByInsuranceGroup() {
 		String sql = InsuranceReportEtlSql.reportSql(false, true);
 
-		Assert.assertTrue(sql.contains("EXISTS (SELECT 1 FROM moh_bill_insurance category_ins"));
-		Assert.assertTrue(sql.contains("LOWER(TRIM(COALESCE(category_ins.category, ''))) = LOWER(:insuranceCategory)"));
+		Assert.assertTrue(sql.contains("report_etl.insurance_id IN (SELECT rc_member.insurance_id "
+				+ "FROM rc_insurance_group_member rc_member WHERE rc_member.rc_insurance_group_id = :insuranceGroupId "
+				+ "AND rc_member.voided = 0)"));
+		Assert.assertFalse(sql.contains("category_ins"));
 		Assert.assertFalse(sql.contains("report_etl.insurance_id = :insuranceId"));
 		Assert.assertTrue(sql.contains("report_etl.report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
 	}
 
 	@Test
-	public void reportSql_categoryFilterTakesPrecedenceOverIdFlag() {
-		// When category is requested, id predicate must not also be applied.
-		String sql = InsuranceReportEtlSql.reportSql(true, true);
-		Assert.assertTrue(sql.contains(":insuranceCategory"));
-		Assert.assertFalse(sql.contains("report_etl.insurance_id = :insuranceId"));
+	public void reportSql_groupFilterTakesPrecedenceOverIdFlag() {
+		String sql = InsuranceReportEtlSql.reportSql(true, true, true);
+		Assert.assertTrue(sql.contains("page_etl.insurance_id IN (SELECT rc_member.insurance_id"));
+		Assert.assertTrue(sql.contains(":insuranceGroupId"));
+		Assert.assertFalse(sql.contains(".insurance_id = :insuranceId"));
 	}
 
 	@Test
@@ -214,5 +217,13 @@ public class InsuranceReportEtlSqlTest {
 	public void deleteByGlobalBillIdSql_shouldTargetOneBill() {
 		Assert.assertTrue(InsuranceReportEtlSql.deleteByGlobalBillIdSql()
 				.contains("WHERE global_bill_id = :globalBillId"));
+	}
+
+	@Test
+	public void reportByGlobalBillSql_returnsEveryMonthOfOneVoucher() {
+		String sql = InsuranceReportEtlSql.reportByGlobalBillSql();
+		Assert.assertTrue(sql.contains("WHERE report_etl.global_bill_id = :globalBillId ORDER BY"));
+		Assert.assertFalse(sql.contains(":startDate"));
+		Assert.assertTrue(sql.contains("procedures AS `PROCED.`"));
 	}
 }

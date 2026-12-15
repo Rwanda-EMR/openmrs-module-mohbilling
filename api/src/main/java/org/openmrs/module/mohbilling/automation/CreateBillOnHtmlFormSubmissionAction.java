@@ -8,9 +8,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
-import org.openmrs.DrugOrder;
 import org.openmrs.Obs;
-import org.openmrs.Order;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.htmlformentry.CustomFormSubmissionAction;
 import org.openmrs.module.htmlformentry.FormEntrySession;

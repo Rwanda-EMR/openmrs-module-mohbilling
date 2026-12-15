@@ -1,5 +1,6 @@
 package org.openmrs.module.mohbilling.businesslogic;
 
+import org.openmrs.api.APIException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.mohbilling.model.*;
 import org.openmrs.module.mohbilling.service.BillingService;
@@ -168,82 +169,24 @@ public class PatientBillUtil {
 	 * @return PatientBill
 	 */
 	public static PatientBill createPatientBill(BigDecimal totalAmount,InsurancePolicy ip){
-		
-		 InsuranceRate validRate = ip.getInsurance().getRateOnDate(new Date());
-		 ThirdParty thirdParty =ip.getThirdParty();
-		 
-		 Float rateToPay=null;		//rate based on which the amount is calculated	 
-
-		if( ip.getInsurance().getCurrentRate().getFlatFee()!=null && ip.getInsurance().getCurrentRate().getFlatFee().compareTo(BigDecimal.ZERO)>0){
-
-			BigDecimal  pbAmount = BigDecimal.ZERO;
-
-			PatientBill pb = new PatientBill();
-			pb.setAmount(pbAmount);
-			pb.setCreatedDate(new Date());
-			pb.setCreator(Context.getAuthenticatedUser());
-			pb.setVoided(false);
-			pb =savePatientBill(pb);
-			return pb;
-		}
-
-		if(thirdParty == null)
-			  rateToPay = 100-validRate.getRate();			
-		else			
-			rateToPay = (100-validRate.getRate())-thirdParty.getRate();			
-		
-	    BigDecimal  pbAmount = totalAmount.multiply(BigDecimal.valueOf((rateToPay)/100));
-		
-	    PatientBill pb = new PatientBill();
-			 pb.setAmount(pbAmount);
-			 pb.setCreatedDate(new Date());
-			 pb.setCreator(Context.getAuthenticatedUser());
-			 pb.setVoided(false);
-			 
-			pb =savePatientBill(pb);
-			
-		return pb;
-
+		BigDecimal[] shares = ConsommationUtil.splitShares(totalAmount, ip);
+		PatientBill pb = new PatientBill();
+		pb.setAmount(shares[0]);
+		pb.setCreatedDate(new Date());
+		pb.setCreator(Context.getAuthenticatedUser());
+		pb.setVoided(false);
+		return savePatientBill(pb);
 	}
 	public static PatientBill createPatientBillWithMoMoRequestToPay(BigDecimal totalAmount,InsurancePolicy ip,String phoneNumber,String referenceId){
-
-		InsuranceRate validRate = ip.getInsurance().getRateOnDate(new Date());
-		ThirdParty thirdParty =ip.getThirdParty();
-
-		Float rateToPay=null;		//rate based on which the amount is calculated
-
-		if( ip.getInsurance().getCurrentRate().getFlatFee()!=null && ip.getInsurance().getCurrentRate().getFlatFee().compareTo(BigDecimal.ZERO)>0){
-
-			BigDecimal  pbAmount = BigDecimal.ZERO;
-
-			PatientBill pb = new PatientBill();
-			pb.setAmount(pbAmount);
-			pb.setCreatedDate(new Date());
-			pb.setCreator(Context.getAuthenticatedUser());
-			pb.setVoided(false);
-
-			pb =savePatientBill(pb);
-			return pb;
-		}
-
-		if(thirdParty == null)
-			rateToPay = 100-validRate.getRate();
-		else
-			rateToPay = (100-validRate.getRate())-thirdParty.getRate();
-
-		BigDecimal  pbAmount = totalAmount.multiply(BigDecimal.valueOf((rateToPay)/100));
-
+		BigDecimal[] shares = ConsommationUtil.splitShares(totalAmount, ip);
 		PatientBill pb = new PatientBill();
-		pb.setAmount(pbAmount);
+		pb.setAmount(shares[0]);
 		pb.setCreatedDate(new Date());
 		pb.setCreator(Context.getAuthenticatedUser());
 		pb.setVoided(false);
 		pb.setPhoneNumber(phoneNumber);
 		pb.setReferenceId(referenceId);
-		pb =savePatientBill(pb);
-
-		return pb;
-
+		return savePatientBill(pb);
 	}
 	
 
@@ -352,6 +295,132 @@ public class PatientBillUtil {
 	public static DepositPayment createDepositPayment(DepositPayment depositPayment){
 		getService().saveDepositPayment(depositPayment);
 		return depositPayment;
+	}
+
+	/**
+	 * True once Irembo Pay was initiated (or the bill is paid/confirmed), so line
+	 * add/edit/void must be blocked in application code. EXPIRED with cleared
+	 * invoice fields does not lock. Raw SQL is unaffected.
+	 */
+	public static boolean isIremboOrPaymentLocked(PatientBill bill) {
+		return getIremboOrPaymentLockReason(bill) != null;
+	}
+
+	/**
+	 * @return human-readable lock reason, or null when edits are allowed
+	 */
+	public static String getIremboOrPaymentLockReason(PatientBill bill) {
+		if (bill == null) {
+			return null;
+		}
+		if (Boolean.TRUE.equals(bill.getIsPaid()) || bill.isPaymentConfirmed()) {
+			return "bill is already paid/confirmed";
+		}
+		if (hasText(bill.getInvoiceNumber())) {
+			return "Irembo invoice already exists (" + bill.getInvoiceNumber().trim() + ")";
+		}
+		if (hasText(bill.getBatchNumber())) {
+			return "Irembo batch already exists (" + bill.getBatchNumber().trim() + ")";
+		}
+		if (bill.getInitiatedAt() != null) {
+			return "Irembo Pay was already initiated";
+		}
+		if (hasText(bill.getPaymentLinkUrl())) {
+			return "Irembo payment link already exists";
+		}
+		if (hasText(bill.getPaymentReference())) {
+			return "Irembo/payment reference already exists";
+		}
+		String status = bill.getTransactionStatus();
+		if (hasText(status) && !"EXPIRED".equalsIgnoreCase(status.trim())) {
+			return "Irembo transaction status is " + status.trim();
+		}
+		if (hasNonVoidedPayment(bill)) {
+			return "payment records already exist";
+		}
+		return null;
+	}
+
+	/**
+	 * @return reason when the Global Bill is recovery-locked, else null
+	 */
+	public static String getRecoveryLockReason(GlobalBill globalBill) {
+		if (globalBill != null && globalBill.isRecoveryLocked()) {
+			return "global bill is recovery-locked for verification";
+		}
+		return null;
+	}
+
+	/**
+	 * Resolves the parent Global Bill via consommation when needed.
+	 */
+	public static String getRecoveryLockReason(PatientBill bill) {
+		if (bill == null) {
+			return null;
+		}
+		try {
+			Consommation consommation = getService().getConsommationByPatientBill(bill);
+			if (consommation != null) {
+				return getRecoveryLockReason(consommation.getGlobalBill());
+			}
+		}
+		catch (Throwable ignore) {
+			// Bill may not yet be linked, or OpenMRS Context may be unavailable in unit tests.
+		}
+		return null;
+	}
+
+	public static boolean isRecoveryLocked(PatientBill bill) {
+		return getRecoveryLockReason(bill) != null;
+	}
+
+	public static String getLineEditLockReason(PatientBill bill) {
+		return getLineEditLockReason(bill, null);
+	}
+
+	public static String getLineEditLockReason(PatientBill bill, GlobalBill globalBill) {
+		String iremboReason = getIremboOrPaymentLockReason(bill);
+		if (iremboReason != null) {
+			return iremboReason;
+		}
+		String recoveryReason = getRecoveryLockReason(globalBill);
+		if (recoveryReason != null) {
+			return recoveryReason;
+		}
+		if (globalBill == null) {
+			return getRecoveryLockReason(bill);
+		}
+		return null;
+	}
+
+	/**
+	 * Throws if the bill is locked against line add/edit/void.
+	 */
+	public static void assertEditableForLineChanges(PatientBill bill) {
+		assertEditableForLineChanges(bill, null);
+	}
+
+	public static void assertEditableForLineChanges(PatientBill bill, GlobalBill globalBill) {
+		String reason = getLineEditLockReason(bill, globalBill);
+		if (reason != null) {
+			throw new APIException("Cannot edit or void bill lines: " + reason);
+		}
+	}
+
+	private static boolean hasNonVoidedPayment(PatientBill bill) {
+		if (bill.getPayments() == null || bill.getPayments().isEmpty()) {
+			return false;
+		}
+		for (BillPayment payment : bill.getPayments()) {
+			if (payment != null && (payment.getVoided() == null || !Boolean.TRUE.equals(payment.getVoided()))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean hasText(String value) {
+		return value != null && !value.trim().isEmpty();
 	}
 
 }
