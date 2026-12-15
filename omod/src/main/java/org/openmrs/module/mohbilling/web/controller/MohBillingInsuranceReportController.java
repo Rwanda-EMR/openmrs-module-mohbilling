@@ -84,19 +84,18 @@ public class MohBillingInsuranceReportController extends
             InsuranceFilter insuranceFilter = BillReportUtil.resolveInsuranceFilter(insuranceFilterStr);
             Integer insuranceId = insuranceFilter.getInsurance() != null
                     ? insuranceFilter.getInsurance().getInsuranceId() : null;
-            String insuranceCategory = insuranceFilter.getCategory();
+            Integer insuranceGroupId = insuranceFilter.getGroupId();
 
             Insurance insurance = insuranceFilter.getInsurance();
-            if (insurance == null && insuranceCategory != null) {
-                // Synthetic label for Excel/header when downloading a combined category.
+            if (insurance == null && insuranceGroupId != null) {
+                // Synthetic label for Excel/header when downloading a whole insurance group.
                 insurance = new Insurance();
-                insurance.setName(insuranceCategory);
-                insurance.setCategory(insuranceCategory);
+                insurance.setName(insuranceFilter.getGroupName());
             }
             InsuranceRate insuranceRate = insuranceFilter.getInsurance() != null
                     ? insuranceFilter.getInsurance().getCurrentRate() : null;
             request.getSession().setAttribute("insurance", insurance);
-            mav.addObject("selectedInsuranceFilter", insuranceFilterStr);
+            mav.addObject("selectedInsuranceFilter", BillReportUtil.normalizeInsuranceFilterValue(insuranceFilterStr));
             mav.addObject("selectedInsuranceId", insuranceId);
 
             String startDateStr = request.getParameter("startDate");
@@ -125,7 +124,7 @@ public class MohBillingInsuranceReportController extends
                 if (startDate != null && endDate != null) {
 
                     InsuranceReport reportItems = ReportsUtil.getPatientServiceBillReport(insuranceId,
-                            insuranceCategory, startDate, endDate);
+                            insuranceGroupId, startDate, endDate);
                     insuranceReportRecords = reportItems.getReportItems();
 
                     for (Map.Entry<String, BigDecimal> revenueItem : reportItems.getServiceTotalRevenues().entrySet()) {

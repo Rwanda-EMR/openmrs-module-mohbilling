@@ -37,23 +37,16 @@ public class ThirdPartyBillUtil {
 		return null;
 	}
 	public static ThirdPartyBill createThirdPartyBill(InsurancePolicy ip,BigDecimal totalAmount){
-		
-		ThirdPartyBill thirdPartyBill = null;
-		
-		if(ip.getThirdParty() != null){
-			 BigDecimal thirdAmount  = totalAmount.multiply(BigDecimal.valueOf((ip.getThirdParty().getRate())/100));
-			
-			 thirdPartyBill = new ThirdPartyBill();
-			 thirdPartyBill.setAmount(thirdAmount);
-			 thirdPartyBill.setCreatedDate(new Date());
-			 thirdPartyBill.setCreator(Context.getAuthenticatedUser());
-			 thirdPartyBill.setVoided(false);
-			
-			 thirdPartyBill = saveThirdPartyBill(thirdPartyBill);
-			
+		if (ip == null || ip.getThirdParty() == null) {
+			return null;
 		}
-		return thirdPartyBill;
-		
+		BigDecimal[] shares = ConsommationUtil.splitShares(totalAmount, ip);
+		ThirdPartyBill thirdPartyBill = new ThirdPartyBill();
+		thirdPartyBill.setAmount(shares[2]);
+		thirdPartyBill.setCreatedDate(new Date());
+		thirdPartyBill.setCreator(Context.getAuthenticatedUser());
+		thirdPartyBill.setVoided(false);
+		return saveThirdPartyBill(thirdPartyBill);
 	}
 	
 	

@@ -42,21 +42,19 @@ public class InsuranceBillUtil {
 		return null;
 	}
 	public static InsuranceBill createInsuranceBill(Insurance insurance,BigDecimal totalAmount){
-		 
-		InsuranceRate validRate = insurance.getRateOnDate(new Date());
-		 
-	    InsuranceBill ib = new InsuranceBill();
-		  BigDecimal ibAmount =totalAmount.multiply(BigDecimal.valueOf((validRate.getRate())/100));
-		  ib.setAmount(ibAmount);
-		  ib.setCreatedDate(new Date());
-		  ib.setCreator(Context.getAuthenticatedUser());
-		  ib.setVoided(false);
-		  
-		  ib =saveInsuranceBill(ib);
-		  
-		  return ib;
-		  
-		
+		InsuranceRate validRate = insurance != null ? insurance.getRateOnDate(new Date()) : null;
+		Float rate = validRate != null ? validRate.getRate() : null;
+		BigDecimal flatFee = null;
+		if (insurance != null && insurance.getCurrentRate() != null) {
+			flatFee = insurance.getCurrentRate().getFlatFee();
+		}
+		BigDecimal[] shares = BillAmountUtil.splitShares(totalAmount, rate, null, flatFee);
+		InsuranceBill ib = new InsuranceBill();
+		ib.setAmount(shares[1]);
+		ib.setCreatedDate(new Date());
+		ib.setCreator(Context.getAuthenticatedUser());
+		ib.setVoided(false);
+		return saveInsuranceBill(ib);
 	}
 
 

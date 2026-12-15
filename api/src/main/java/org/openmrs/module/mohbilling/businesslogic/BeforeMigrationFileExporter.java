@@ -6,8 +6,6 @@ import com.itextpdf.text.pdf.FontSelector;
 import com.itextpdf.text.pdf.PdfPCell;
 import com.itextpdf.text.pdf.PdfPTable;
 import com.itextpdf.text.pdf.PdfWriter;
-import org.apache.commons.logging.Log;
-import org.apache.commons.logging.LogFactory;
 import org.openmrs.Patient;
 import org.openmrs.User;
 import org.openmrs.api.context.Context;
@@ -27,8 +25,6 @@ import java.util.Date;
 import java.util.List;
 
 public class BeforeMigrationFileExporter {
-	private Log log = LogFactory.getLog(this.getClass());
-	
 	public void printTransaction(HttpServletRequest request,	HttpServletResponse response, Transaction transaction,String filename) throws Exception{
 		 response.setContentType("application/pdf");
 		response.setHeader("Content-Disposition", "attachment; filename=\""+ filename + "\""); // file name
@@ -93,7 +89,7 @@ public class BeforeMigrationFileExporter {
 		Image image = Image.getInstance(Context.getAdministrationService().getGlobalProperty(BillingConstants.GLOBAL_PROPERTY_HEALTH_FACILITY_LOGO));
 		image.scaleToFit(40, 40);
 		
-		SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
+		//SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
 		document.add(fontSelector.process("REPUBLIQUE DU RWANDA\n"));
 
 		document.add(image);		
@@ -874,7 +870,7 @@ public class BeforeMigrationFileExporter {
 		table = new PdfPTable(colsWidt);
 		table.setWidthPercentage(100f);
 		
-		SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
+		//SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
 		FontSelector boldFont = new FontSelector();
 		boldFont.addFont(new Font(FontFamily.COURIER, 8, Font.BOLD));
 		
@@ -962,7 +958,7 @@ public class BeforeMigrationFileExporter {
 		table = new PdfPTable(colsWidt);
 		table.setWidthPercentage(100);
 		
-		SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
+		// SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
 		FontSelector boldFont = new FontSelector();
 		boldFont.addFont(new Font(FontFamily.COURIER, 6, Font.BOLD));
 		

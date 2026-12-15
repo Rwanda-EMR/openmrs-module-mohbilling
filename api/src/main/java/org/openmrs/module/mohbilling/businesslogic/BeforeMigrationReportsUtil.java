@@ -141,8 +141,8 @@ public class BeforeMigrationReportsUtil {
 
 		List<PatientBill> bills = new ArrayList<PatientBill>();
 
-		for (PatientBill pb : getService().getAllPatientBills())
-			;
+		// for (PatientBill pb : getService().getAllPatientBills())
+		// 	;
 
 		return bills;
 	}
@@ -159,11 +159,11 @@ public class BeforeMigrationReportsUtil {
 			List<PatientBill> patientsBills) {
 
 		Set<PatientServiceBill> patientServiceBill = new HashSet<PatientServiceBill>();
-		for (PatientBill bill : patientsBills) {
+		// for (PatientBill bill : patientsBills) {
 
-			//patientServiceBill.addAll(bill.getBillItems());
+		// 	//patientServiceBill.addAll(bill.getBillItems());
 
-		}
+		// }
 
 		Map<String, String> names = new HashMap<String, String>();
 
@@ -371,9 +371,9 @@ public class BeforeMigrationReportsUtil {
 		for (PatientServiceBill psb : billItems) {
 			
 			if(services.contains(psb.getHopService())){
-				Float insuranceRate = psb.getConsommation().getBeneficiary().getInsurancePolicy().getInsurance().getCurrentRate().getRate();
-				float pRate = (100f - insuranceRate) / 100f;
-				BigDecimal patientRte = new BigDecimal(""+pRate);
+				// Float insuranceRate = psb.getConsommation().getBeneficiary().getInsurancePolicy().getInsurance().getCurrentRate().getRate();
+				// float pRate = (100f - insuranceRate) / 100f;
+				// BigDecimal patientRte = new BigDecimal(""+pRate);
 				
 				BigDecimal reqQty = psb.getQuantity();
 				BigDecimal unitPrice =psb.getUnitPrice();

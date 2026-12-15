@@ -55,57 +55,51 @@ public class MohBillingTagUtil {
      * @return the REST that is in String
      */
     public static String getTotalAmountNotPaidByPatientBill(Integer consommationId) {
-
-        double amountNotPaid = 0d;
-
-        if (null == consommationId)
+        if (null == consommationId) {
             return "";
-        else {
-            try {
-                double amountPaid = 0d;
-                Consommation consomm = Context.getService(BillingService.class).getConsommation(consommationId);
-                Float insuranceRate = consomm.getBeneficiary().getInsurancePolicy()
-                        .getInsurance().getCurrentRate().getRate();
-                Float patientRate = (100f - insuranceRate) / 100f;
-
-                double amountDueByPatient = 0.0; //get the due Amount from patientBill
-
-                for (PatientServiceBill psb : consomm.getBillItems()) {
-                    Double cost = null;
-
-                    if (psb.getVoided() == false) {
-                        cost = psb.getUnitPrice().doubleValue() * psb.getQuantity().doubleValue();
-                        amountDueByPatient += cost * patientRate.doubleValue();
-                    }
-                }
-
-                for (BillPayment bp : consomm.getPatientBill().getPayments()) {
-                    if (bp.getVoidReason() == null)
-                        amountPaid = amountPaid + bp.getAmountPaid().doubleValue();
-                }
-
-                if (consomm.getBeneficiary().getInsurancePolicy().getThirdParty() == null) {
-                    amountNotPaid = amountDueByPatient - amountPaid;
-
-                } else {
-
-                    double amountPaidByThirdPart = consomm.getThirdPartyBill().getAmount().doubleValue();
-
-                    amountNotPaid = amountDueByPatient - (amountPaidByThirdPart + amountPaid);
-
-                }
-
-            } catch (Exception e) {
-                e.printStackTrace();
+        }
+        try {
+            Consommation consomm = Context.getService(BillingService.class).getConsommation(consommationId);
+            if (consomm == null || consomm.getPatientBill() == null) {
                 return "";
             }
+
+            // Prefer stored patient bill amount (kept in sync with non-voided PSB shares).
+            BigDecimal amountDueByPatient = consomm.getPatientBill().getAmount() != null
+                    ? BillAmountUtil.money(consomm.getPatientBill().getAmount())
+                    : BigDecimal.ZERO;
+            if (amountDueByPatient.compareTo(BigDecimal.ZERO) == 0
+                    && consomm.getBeneficiary() != null
+                    && consomm.getBeneficiary().getInsurancePolicy() != null) {
+                BigDecimal total100 = ConsommationUtil.calculateNonVoidedItemsTotal(consomm);
+                BigDecimal[] shares = ConsommationUtil.splitShares(total100,
+                        consomm.getBeneficiary().getInsurancePolicy());
+                amountDueByPatient = shares[0];
+            }
+
+            BigDecimal amountPaid = BigDecimal.ZERO;
+            if (consomm.getPatientBill().getPayments() != null) {
+                for (BillPayment bp : consomm.getPatientBill().getPayments()) {
+                    if (bp.getVoidReason() == null && bp.getAmountPaid() != null) {
+                        amountPaid = amountPaid.add(bp.getAmountPaid());
+                    }
+                }
+            }
+
+            BigDecimal amountNotPaid = amountDueByPatient.subtract(amountPaid);
+            if (consomm.getBeneficiary() != null
+                    && consomm.getBeneficiary().getInsurancePolicy() != null
+                    && consomm.getBeneficiary().getInsurancePolicy().getThirdParty() != null
+                    && consomm.getThirdPartyBill() != null
+                    && consomm.getThirdPartyBill().getAmount() != null) {
+                amountNotPaid = amountNotPaid.subtract(consomm.getThirdPartyBill().getAmount());
+            }
+
+            return formatAmount(amountNotPaid);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return "";
         }
-
-        /** Rounding the value to 2 decimals */
-        double roundedAmountNotPaid = Math.round(amountNotPaid * 100);
-        roundedAmountNotPaid = roundedAmountNotPaid / 100;
-
-        return "" + roundedAmountNotPaid;
     }
 
     public static String getAmountPaidByThirdPart(Integer consommationId) {

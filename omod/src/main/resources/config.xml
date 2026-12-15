@@ -6,7 +6,7 @@
     <!-- Base Module Properties -->
     <id>mohbilling</id>
     <name>MoH Billing Module</name>
-    <version>2.2.8-SNAPSHOT</version>
+    <version>2.2.10-SNAPSHOT</version>
     <package>org.openmrs.module.@MODULE_ID@</package>
     <author>MoH Rwanda</author>
     <description>
@@ -375,6 +375,31 @@
         <defaultValue>120</defaultValue>
         <description>
             Scheduler interval in seconds for Irembo reconciliation task
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.iremboChecker.username</property>
+        <defaultValue></defaultValue>
+        <description>
+            Facility account on Irembo Checker, used only to obtain the checker JWT. Irembo HTTP logs are sent to
+            {rwandaemr.hie.url}/irembo when this, mohbilling.iremboChecker.password, and rwandaemr.hie.url are set.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.iremboChecker.password</property>
+        <defaultValue></defaultValue>
+        <description>
+            Password of the Irembo Checker facility account in mohbilling.iremboChecker.username.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.iremboChecker.publicIp</property>
+        <defaultValue></defaultValue>
+        <description>
+            Public IP sent to Irembo Checker only when this server cannot discover its own public IP.
         </description>
     </globalProperty>
 

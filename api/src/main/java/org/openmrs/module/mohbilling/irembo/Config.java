@@ -4,6 +4,7 @@ import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
 import org.openmrs.module.mohbilling.irembo.util.Environment;
+import org.openmrs.module.mohbilling.irembo.util.IremboHttpLogInterceptor;
 
 abstract public class Config {
     /**
@@ -34,6 +35,7 @@ abstract public class Config {
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .addInterceptor(new IremboHttpLogInterceptor())
             .build();
 
     protected String apiKey;

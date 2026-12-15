@@ -12,6 +12,7 @@ import org.openmrs.scheduler.tasks.AbstractTask;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -23,15 +24,18 @@ import java.util.List;
 public class IremboReconciliationTask extends AbstractTask {
 
     private static final Log log = LogFactory.getLog(IremboReconciliationTask.class);
-    private static final int MAX_RETRY_ATTEMPTS = 20;
-    private static final long REQUEST_DELAY_MS = 1000L;
-    private static final long INVOICE_EXPIRY_HOURS = 24L;
+	private static final int MAX_RETRY_ATTEMPTS = 20;
+	private static final long REQUEST_DELAY_MS = 1000L;
+	private static final long INVOICE_EXPIRY_HOURS = 24L;
+	private static final long LOG_RETENTION_MILLIS = 7L * 24L * 60L * 60L * 1000L;
+	private static final int LOG_PURGE_BATCH = 1000;
 
     @Override
     public void execute() {
         try {
-            BillingService billingService = Context.getService(BillingService.class);
-            List<PatientBill> unpaidBills = billingService.getUnpaidBillsWithInvoiceNumber();
+			BillingService billingService = Context.getService(BillingService.class);
+			purgeOldHttpLogs(billingService);
+			List<PatientBill> unpaidBills = billingService.getUnpaidBillsWithInvoiceNumber();
             if (unpaidBills == null || unpaidBills.isEmpty()) {
                 log.debug("Irembo reconciliation task found no unpaid bills with invoice numbers.");
                 return;
@@ -94,7 +98,20 @@ public class IremboReconciliationTask extends AbstractTask {
         }
     }
 
-    private static boolean isInvoiceExpired(PatientBill bill) {
+	private static void purgeOldHttpLogs(BillingService billingService) {
+		try {
+			Date cutoff = new Date(System.currentTimeMillis() - LOG_RETENTION_MILLIS);
+			int removed = billingService.purgeIremboHttpLogsBefore(cutoff, LOG_PURGE_BATCH);
+			if (removed > 0) {
+				log.info("Purged " + removed + " Irembo HTTP log rows older than 7 days");
+			}
+		}
+		catch (Exception ex) {
+			IremboPayLogUtil.logFailure(log, "HTTP_LOG_PURGE", "failed to purge Irembo HTTP logs older than 7 days", ex);
+		}
+	}
+
+	private static boolean isInvoiceExpired(PatientBill bill) {
         if (bill.getInitiatedAt() == null) {
             return false;
         }

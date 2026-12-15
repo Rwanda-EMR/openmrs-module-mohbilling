@@ -134,6 +134,10 @@ public class MohBillingViewGlobalBillController extends
 		}
 		if(request.getParameter("revert_global_bill")!=null && Context.isAuthenticated()){
 			GlobalBill gb = GlobalBillUtil.getGlobalBill(Integer.parseInt(request.getParameter("globalBillId")));
+			if (gb != null && gb.isRecoveryLocked()) {
+				request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR,
+						"Cannot revert a recovery-locked Global Bill. Unlock it in Reconciliation first.");
+			} else {
 			SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd");
 			String closingDate = df.format(gb.getClosingDate());
 			String currDate = df.format(new Date());
@@ -151,6 +155,7 @@ public class MohBillingViewGlobalBillController extends
 			}
 			else {
 				request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR,"Only Globall Bill closed TODAY can be reverted ");
+			}
 			}
 		}
 		if (request.getParameter("resend_mmi_rejected_lines") != null && Context.isAuthenticated()) {

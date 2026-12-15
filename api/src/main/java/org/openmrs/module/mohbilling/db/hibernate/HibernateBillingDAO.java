@@ -1206,7 +1206,15 @@ public class HibernateBillingDAO implements BillingDAO {
 
     @Override
     public List<Admission> getAdmissionsByAdmissionDate(Date startDate, Date endDate, Insurance insurance,
-            String insuranceCategory) {
+            Integer insuranceGroupId) {
+        List<Integer> groupInsuranceIds = null;
+        if (insuranceGroupId != null) {
+            InsuranceReportGroup group = getInsuranceReportGroup(insuranceGroupId);
+            groupInsuranceIds = group == null ? new ArrayList<Integer>() : group.getInsuranceIds();
+            if (groupInsuranceIds.isEmpty()) {
+                return new ArrayList<Admission>();
+            }
+        }
         Criteria crit = sessionFactory.getCurrentSession().createCriteria(Admission.class, "admission");
         // voided is NOT NULL boolean in moh_bill_admission
         crit.add(Restrictions.eq("voided", false));
@@ -1216,13 +1224,13 @@ public class HibernateBillingDAO implements BillingDAO {
         if (endDate != null) {
             crit.add(Restrictions.le("admissionDate", endDate));
         }
-        boolean filterByCategory = insuranceCategory != null && !insuranceCategory.trim().isEmpty();
-        boolean filterByInsurance = !filterByCategory && insurance != null;
-        if (filterByCategory || filterByInsurance) {
+        boolean filterByGroup = groupInsuranceIds != null;
+        boolean filterByInsurance = !filterByGroup && insurance != null;
+        if (filterByGroup || filterByInsurance) {
             crit.createAlias("insurancePolicy", "policy");
             crit.createAlias("policy.insurance", "ins");
-            if (filterByCategory) {
-                crit.add(Restrictions.eq("ins.category", insuranceCategory.trim()).ignoreCase());
+            if (filterByGroup) {
+                crit.add(Restrictions.in("ins.insuranceId", groupInsuranceIds));
             } else {
                 crit.add(Restrictions.eq("ins.insuranceId", insurance.getInsuranceId()));
             }
@@ -1570,16 +1578,89 @@ public class HibernateBillingDAO implements BillingDAO {
     }
 
     @Override
-    public InsuranceReport getBillItemsByCategoryFromEtl(Integer insuranceIdentifier, String insuranceCategory,
+    public InsuranceReport getBillItemsByCategoryFromEtl(Integer insuranceIdentifier, Integer insuranceGroupId,
             Date startDate, Date endDate) {
+        return loadInsuranceReportFromEtl(insuranceIdentifier, insuranceGroupId, startDate, endDate, null, null,
+                null, null);
+    }
+
+    @Override
+    public InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId) {
+        if (globalBillId == null) {
+            return new InsuranceReport();
+        }
+        return loadInsuranceReportFromEtl(null, null, null, null, null, null, null, globalBillId);
+    }
+
+    @Override
+    public int countInsuranceReportGlobalBills(Integer insuranceIdentifier, Integer insuranceGroupId,
+            Date startDate, Date endDate) {
+        return countInsuranceReportGlobalBills(insuranceIdentifier, insuranceGroupId, startDate, endDate, null);
+    }
+
+    @Override
+    public int countInsuranceReportGlobalBills(Integer insuranceIdentifier, Integer insuranceGroupId,
+            Date startDate, Date endDate, Collection<Integer> allowedInsuranceIds) {
+        if (allowedInsuranceIds != null && allowedInsuranceIds.isEmpty()) {
+            return 0;
+        }
+        boolean filterByGroup = insuranceGroupId != null;
+        boolean filterByInsuranceId = !filterByGroup && insuranceIdentifier != null;
+        boolean filterAllowed = allowedInsuranceIds != null;
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(InsuranceReportEtlSql
+                .reportGlobalBillCountSql(filterByInsuranceId, filterByGroup, filterAllowed));
+        if (filterByGroup) {
+            query.setInteger(InsuranceGroupSql.PARAM, insuranceGroupId);
+        } else if (filterByInsuranceId) {
+            query.setInteger("insuranceId", insuranceIdentifier);
+        }
+        if (filterAllowed) {
+            query.setParameterList("allowedInsuranceIds", allowedInsuranceIds);
+        }
+        query.setParameter("startDate", startDate);
+        query.setParameter("endDate", endDate);
+        Object value = query.uniqueResult();
+        return value != null ? Integer.parseInt(value.toString()) : 0;
+    }
+
+    @Override
+    public InsuranceReport getInsuranceReportPageFromEtl(Integer insuranceIdentifier, Integer insuranceGroupId,
+            Date startDate, Date endDate, int firstGlobalBill, int maxGlobalBills) {
+        return getInsuranceReportPageFromEtl(insuranceIdentifier, insuranceGroupId, startDate, endDate,
+                firstGlobalBill, maxGlobalBills, null);
+    }
+
+    @Override
+    public InsuranceReport getInsuranceReportPageFromEtl(Integer insuranceIdentifier, Integer insuranceGroupId,
+            Date startDate, Date endDate, int firstGlobalBill, int maxGlobalBills,
+            Collection<Integer> allowedInsuranceIds) {
+        if (allowedInsuranceIds != null && allowedInsuranceIds.isEmpty()) {
+            return new InsuranceReport();
+        }
+        return loadInsuranceReportFromEtl(insuranceIdentifier, insuranceGroupId, startDate, endDate,
+                firstGlobalBill, maxGlobalBills, allowedInsuranceIds, null);
+    }
+
+    /** With {@code voucherGlobalBillId} set, returns every month of that voucher and ignores the other filters. */
+    private InsuranceReport loadInsuranceReportFromEtl(Integer insuranceIdentifier, Integer insuranceGroupId,
+            Date startDate, Date endDate, Integer firstGlobalBill, Integer maxGlobalBills,
+            Collection<Integer> allowedInsuranceIds, Integer voucherGlobalBillId) {
 
         InsuranceReport report = new InsuranceReport();
         DateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd");
         long startTime = System.nanoTime();
-        boolean filterByCategory = insuranceCategory != null && insuranceCategory.trim().length() > 0;
-        boolean filterByInsuranceId = !filterByCategory && insuranceIdentifier != null;
-        SQLQuery billingReportQuery = sessionFactory.getCurrentSession()
-                .createSQLQuery(InsuranceReportEtlSql.reportSql(filterByInsuranceId, filterByCategory));
+        boolean byGlobalBill = voucherGlobalBillId != null;
+        boolean filterByGroup = !byGlobalBill && insuranceGroupId != null;
+        boolean filterByInsuranceId = !byGlobalBill && !filterByGroup && insuranceIdentifier != null;
+        boolean filterAllowed = !byGlobalBill && allowedInsuranceIds != null;
+        boolean paged = !byGlobalBill && firstGlobalBill != null && maxGlobalBills != null;
+        SQLQuery billingReportQuery = sessionFactory.getCurrentSession().createSQLQuery(byGlobalBill
+                ? InsuranceReportEtlSql.reportByGlobalBillSql()
+                : InsuranceReportEtlSql.reportSql(filterByInsuranceId, filterByGroup, paged, filterAllowed));
+        if (paged) {
+            billingReportQuery.setInteger("pageLimit", maxGlobalBills);
+            billingReportQuery.setInteger("pageOffset", firstGlobalBill);
+        }
 
         // Column aliases keep the existing report/export mapping stable.
         billingReportQuery.addScalar("admission_date");
@@ -1616,13 +1697,20 @@ public class HibernateBillingDAO implements BillingDAO {
         billingReportQuery.addScalar("total_insurance");
         billingReportQuery.addScalar("total_patient");
         billingReportQuery.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
-        if (filterByCategory) {
-            billingReportQuery.setString("insuranceCategory", insuranceCategory.trim());
+        if (filterByGroup) {
+            billingReportQuery.setInteger(InsuranceGroupSql.PARAM, insuranceGroupId);
         } else if (filterByInsuranceId) {
             billingReportQuery.setInteger("insuranceId", insuranceIdentifier);
         }
-        billingReportQuery.setParameter("startDate", startDate);
-        billingReportQuery.setParameter("endDate", endDate);
+        if (filterAllowed) {
+            billingReportQuery.setParameterList("allowedInsuranceIds", allowedInsuranceIds);
+        }
+        if (byGlobalBill) {
+            billingReportQuery.setInteger("globalBillId", voucherGlobalBillId);
+        } else {
+            billingReportQuery.setParameter("startDate", startDate);
+            billingReportQuery.setParameter("endDate", endDate);
+        }
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> resultSet = billingReportQuery.list();
         double elapsedTimeInSeconds = (System.nanoTime() - startTime) / 1e9;
@@ -2061,21 +2149,21 @@ public class HibernateBillingDAO implements BillingDAO {
 
     @Override
     public List<BillReportItem> getBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId,
-            String insuranceCategory) {
-        return getBillReportFromEtl(startDate, endDate, insuranceId, insuranceCategory, null, null, null);
+            Integer insuranceGroupId) {
+        return getBillReportFromEtl(startDate, endDate, insuranceId, insuranceGroupId, null, null, null);
     }
 
     @Override
     public List<BillReportItem> getBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId,
-            String insuranceCategory, String excludedInsuranceName, Integer firstResult, Integer maxResults) {
-        boolean filterCategory = insuranceCategory != null && !insuranceCategory.trim().isEmpty();
-        boolean filterInsuranceId = !filterCategory && insuranceId != null;
+            Integer insuranceGroupId, String excludedInsuranceName, Integer firstResult, Integer maxResults) {
+        boolean filterGroup = insuranceGroupId != null;
+        boolean filterInsuranceId = !filterGroup && insuranceId != null;
         boolean excludeInsurance = excludedInsuranceName != null && !excludedInsuranceName.trim().isEmpty();
         SQLQuery query = sessionFactory.getCurrentSession()
-                .createSQLQuery(BillReportEtlSql.reportSql(filterInsuranceId, filterCategory, excludeInsurance));
+                .createSQLQuery(BillReportEtlSql.reportSql(filterInsuranceId, filterGroup, excludeInsurance));
         query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
-        bindBillReportEtlFilters(query, startDate, endDate, insuranceId, insuranceCategory, excludedInsuranceName,
-                filterCategory, filterInsuranceId, excludeInsurance);
+        bindBillReportEtlFilters(query, startDate, endDate, insuranceId, insuranceGroupId, excludedInsuranceName,
+                filterGroup, filterInsuranceId, excludeInsurance);
         if (firstResult != null && firstResult >= 0) {
             query.setFirstResult(firstResult);
         }
@@ -2092,32 +2180,362 @@ public class HibernateBillingDAO implements BillingDAO {
     }
 
     @Override
-    public int countBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId, String insuranceCategory,
+    public BillReportItem getBillReportHeaderFromEtl(Integer globalBillId) {
+        if (globalBillId == null) {
+            return null;
+        }
+        SQLQuery query = sessionFactory.getCurrentSession()
+                .createSQLQuery(BillReportEtlSql.headerByGlobalBillIdSql());
+        query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+        query.setInteger("globalBillId", globalBillId);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> resultSet = query.list();
+        if (resultSet == null || resultSet.isEmpty()) {
+            return null;
+        }
+        return mapBillReportEtlRow(resultSet.get(0));
+    }
+
+    @Override
+    public int countBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId, Integer insuranceGroupId,
             String excludedInsuranceName) {
-        boolean filterCategory = insuranceCategory != null && !insuranceCategory.trim().isEmpty();
-        boolean filterInsuranceId = !filterCategory && insuranceId != null;
+        boolean filterGroup = insuranceGroupId != null;
+        boolean filterInsuranceId = !filterGroup && insuranceId != null;
         boolean excludeInsurance = excludedInsuranceName != null && !excludedInsuranceName.trim().isEmpty();
         SQLQuery query = sessionFactory.getCurrentSession()
-                .createSQLQuery(BillReportEtlSql.reportCountSql(filterInsuranceId, filterCategory, excludeInsurance));
-        bindBillReportEtlFilters(query, startDate, endDate, insuranceId, insuranceCategory, excludedInsuranceName,
-                filterCategory, filterInsuranceId, excludeInsurance);
+                .createSQLQuery(BillReportEtlSql.reportCountSql(filterInsuranceId, filterGroup, excludeInsurance));
+        bindBillReportEtlFilters(query, startDate, endDate, insuranceId, insuranceGroupId, excludedInsuranceName,
+                filterGroup, filterInsuranceId, excludeInsurance);
         Object value = query.uniqueResult();
         return value != null ? Integer.parseInt(value.toString()) : 0;
     }
 
     private static void bindBillReportEtlFilters(SQLQuery query, Date startDate, Date endDate, Integer insuranceId,
-            String insuranceCategory, String excludedInsuranceName, boolean filterCategory, boolean filterInsuranceId,
+            Integer insuranceGroupId, String excludedInsuranceName, boolean filterGroup, boolean filterInsuranceId,
             boolean excludeInsurance) {
         query.setTimestamp("startDate", startDate);
         query.setTimestamp("endDate", endDate);
-        if (filterCategory) {
-            query.setString("insuranceCategory", insuranceCategory.trim());
+        if (filterGroup) {
+            query.setInteger(InsuranceGroupSql.PARAM, insuranceGroupId);
         } else if (filterInsuranceId) {
             query.setInteger("insuranceId", insuranceId);
         }
         if (excludeInsurance) {
             query.setString("excludedInsuranceName", excludedInsuranceName.trim());
         }
+    }
+
+    @Override
+    public int countReconciliationBillSummaries(Date startDate, Date endDate, Integer insuranceId,
+            Integer insuranceGroupId) {
+        return countReconciliationBillSummaries(startDate, endDate, insuranceId, insuranceGroupId, null);
+    }
+
+    @Override
+    public int countReconciliationBillSummaries(Date startDate, Date endDate, Integer insuranceId,
+            Integer insuranceGroupId, Collection<Integer> allowedInsuranceIds) {
+        if (startDate == null || endDate == null || (allowedInsuranceIds != null && allowedInsuranceIds.isEmpty())) {
+            return 0;
+        }
+        boolean filterGroup = insuranceGroupId != null;
+        boolean filterInsuranceId = !filterGroup && insuranceId != null;
+        boolean filterAllowed = allowedInsuranceIds != null;
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+                ReconciliationBillSummarySql.countSql(filterInsuranceId, filterGroup, filterAllowed));
+        query.setTimestamp("startDate", startDate);
+        query.setTimestamp("endDate", endDate);
+        if (filterGroup) {
+            query.setInteger(InsuranceGroupSql.PARAM, insuranceGroupId);
+        } else if (filterInsuranceId) {
+            query.setInteger("insuranceId", insuranceId);
+        }
+        if (filterAllowed) {
+            query.setParameterList("allowedInsuranceIds", allowedInsuranceIds);
+        }
+        Object value = query.uniqueResult();
+        return value != null ? Integer.parseInt(value.toString()) : 0;
+    }
+
+    @Override
+    public List<ReconciliationBillSummaryItem> getReconciliationBillSummaries(Date startDate, Date endDate,
+            Integer insuranceId, Integer insuranceGroupId, Integer firstResult, Integer maxResults) {
+        return getReconciliationBillSummaries(startDate, endDate, insuranceId, insuranceGroupId, firstResult,
+                maxResults, null);
+    }
+
+    @Override
+    public List<ReconciliationBillSummaryItem> getReconciliationBillSummaries(Date startDate, Date endDate,
+            Integer insuranceId, Integer insuranceGroupId, Integer firstResult, Integer maxResults,
+            Collection<Integer> allowedInsuranceIds) {
+        if (startDate == null || endDate == null || (allowedInsuranceIds != null && allowedInsuranceIds.isEmpty())) {
+            return Collections.emptyList();
+        }
+        boolean filterGroup = insuranceGroupId != null;
+        boolean filterInsuranceId = !filterGroup && insuranceId != null;
+        boolean filterAllowed = allowedInsuranceIds != null;
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+                ReconciliationBillSummarySql.pageSql(filterInsuranceId, filterGroup, filterAllowed));
+        query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+        query.setTimestamp("startDate", startDate);
+        query.setTimestamp("endDate", endDate);
+        if (filterGroup) {
+            query.setInteger(InsuranceGroupSql.PARAM, insuranceGroupId);
+        } else if (filterInsuranceId) {
+            query.setInteger("insuranceId", insuranceId);
+        }
+        if (filterAllowed) {
+            query.setParameterList("allowedInsuranceIds", allowedInsuranceIds);
+        }
+        if (firstResult != null && firstResult >= 0) {
+            query.setFirstResult(firstResult);
+        }
+        if (maxResults != null && maxResults > 0) {
+            query.setMaxResults(maxResults);
+        }
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> resultSet = query.list();
+        List<ReconciliationBillSummaryItem> rows = new ArrayList<ReconciliationBillSummaryItem>(resultSet.size());
+        for (Map<String, Object> row : resultSet) {
+            rows.add(mapReconciliationBillSummaryRow(row));
+        }
+        return rows;
+    }
+
+    @Override
+    public ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId) {
+        if (globalBillId == null) {
+            return null;
+        }
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(ReconciliationBillSummarySql.globalBillSql());
+        query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+        query.setInteger("globalBillId", globalBillId);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> resultSet = query.list();
+        return resultSet == null || resultSet.isEmpty() ? null : mapReconciliationBillSummaryRow(resultSet.get(0));
+    }
+
+    @Override
+    public Set<Integer> getRecoveryLockedGlobalBillIds(Collection<Integer> globalBillIds) {
+        Set<Integer> locked = new LinkedHashSet<Integer>();
+        if (globalBillIds == null || globalBillIds.isEmpty()) {
+            return locked;
+        }
+        SQLQuery query = sessionFactory.getCurrentSession()
+                .createSQLQuery(ReconciliationBillSummarySql.recoveryLockedIdsSql());
+        query.setParameterList("globalBillIds", globalBillIds);
+        @SuppressWarnings("unchecked")
+        List<?> rows = query.list();
+        if (rows != null) {
+            for (Object row : rows) {
+                if (row instanceof Number) {
+                    locked.add(((Number) row).intValue());
+                }
+            }
+        }
+        return locked;
+    }
+
+    @Override
+    public List<DashboardInsuranceTotal> getDashboardInsuranceTotals(Date startDate, Date endDate) {
+        Map<Integer, DashboardInsuranceTotal> byId = new LinkedHashMap<Integer, DashboardInsuranceTotal>();
+        if (startDate == null || endDate == null) {
+            return Collections.emptyList();
+        }
+        addDashboardAmounts(byId, ReconciliationBillSummarySql.dashboardBillTotalsSql(), startDate, endDate, true);
+        addDashboardAmounts(byId, ReconciliationBillSummarySql.dashboardInsuranceTotalsSql(), startDate, endDate, false);
+        List<DashboardInsuranceTotal> totals = new ArrayList<DashboardInsuranceTotal>();
+        for (DashboardInsuranceTotal total : byId.values()) {
+            if (total.getBillTotal100().compareTo(BigDecimal.ZERO) != 0
+                    || total.getInsuranceTotal100().compareTo(BigDecimal.ZERO) != 0) {
+                if (total.getInsuranceId() == null && (total.getInsuranceName() == null
+                        || total.getInsuranceName().trim().isEmpty())) {
+                    total.setInsuranceName(null);
+                }
+                totals.add(total);
+            }
+        }
+        Collections.sort(totals, new Comparator<DashboardInsuranceTotal>() {
+            @Override
+            public int compare(DashboardInsuranceTotal left, DashboardInsuranceTotal right) {
+                int byAmount = right.getBillTotal100().compareTo(left.getBillTotal100());
+                if (byAmount != 0) {
+                    return byAmount;
+                }
+                String leftName = left.getInsuranceName() == null ? "" : left.getInsuranceName();
+                String rightName = right.getInsuranceName() == null ? "" : right.getInsuranceName();
+                return leftName.compareToIgnoreCase(rightName);
+            }
+        });
+        return totals;
+    }
+
+    private void addDashboardAmounts(Map<Integer, DashboardInsuranceTotal> byId, String sql, Date startDate,
+            Date endDate, boolean billSide) {
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(sql);
+        query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+        query.setTimestamp("startDate", startDate);
+        query.setTimestamp("endDate", endDate);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = query.list();
+        if (rows == null) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            Integer insuranceId = getInt(row, "insurance_id");
+            DashboardInsuranceTotal total = byId.get(insuranceId);
+            if (total == null) {
+                total = new DashboardInsuranceTotal();
+                total.setInsuranceId(insuranceId);
+                byId.put(insuranceId, total);
+            }
+            String name = getString(row, "insurance_name");
+            if (name != null && !name.trim().isEmpty()
+                    && (total.getInsuranceName() == null || total.getInsuranceName().trim().isEmpty())) {
+                total.setInsuranceName(name.trim());
+            }
+            BigDecimal amount = getBigDecimal(row, "total_amount");
+            if (billSide) {
+                total.setBillTotal100(amount);
+            } else {
+                total.setInsuranceTotal100(amount);
+            }
+        }
+    }
+
+    @Override
+    public List<ReconciliationBillSummaryItem> getBillReportTotalsByGlobalBillIds(List<Integer> globalBillIds,
+            Date startDate, Date endDate) {
+        if (globalBillIds == null || globalBillIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<Integer, ReconciliationBillSummaryItem> byId =
+                new LinkedHashMap<Integer, ReconciliationBillSummaryItem>();
+        for (Integer globalBillId : globalBillIds) {
+            if (globalBillId == null || byId.containsKey(globalBillId)) {
+                continue;
+            }
+            ReconciliationBillSummaryItem item = new ReconciliationBillSummaryItem();
+            item.setGlobalBillId(globalBillId);
+            item.setBillTotal100(BigDecimal.ZERO);
+            item.setBillCoPayment(BigDecimal.ZERO);
+            item.setBillRssb(BigDecimal.ZERO);
+            item.setInsuranceTotal100(BigDecimal.ZERO);
+            item.setInsuranceCoPayment(BigDecimal.ZERO);
+            item.setInsuranceRssb(BigDecimal.ZERO);
+            byId.put(globalBillId, item);
+        }
+        if (byId.isEmpty()) {
+            return Collections.emptyList();
+        }
+        applyVoucherTotals(byId, ReconciliationBillSummarySql.billTotalsByGlobalBillIdsSql(), true);
+        applyVoucherTotals(byId, ReconciliationBillSummarySql.insuranceTotalsByGlobalBillIdsSql(), false);
+        return new ArrayList<ReconciliationBillSummaryItem>(byId.values());
+    }
+
+    private void applyVoucherTotals(Map<Integer, ReconciliationBillSummaryItem> byId, String sql, boolean billSide) {
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(sql);
+        query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+        query.setParameterList("globalBillIds", byId.keySet());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> resultSet = query.list();
+        if (resultSet == null) {
+            return;
+        }
+        for (Map<String, Object> row : resultSet) {
+            ReconciliationBillSummaryItem item = byId.get(getInt(row, "global_bill_id"));
+            if (item == null) {
+                continue;
+            }
+            if (billSide) {
+                BigDecimal billTotal = getBigDecimal(row, "bill_total_100");
+                item.setBillTotal100(billTotal == null ? BigDecimal.ZERO : billTotal);
+                BigDecimal billCoPay = getBigDecimal(row, "bill_co_payment");
+                item.setBillCoPayment(billCoPay == null ? BigDecimal.ZERO : billCoPay);
+                BigDecimal billRssb = getBigDecimal(row, "bill_rssb");
+                item.setBillRssb(billRssb == null ? BigDecimal.ZERO : billRssb);
+            } else {
+                BigDecimal insuranceTotal = getBigDecimal(row, "insurance_total_100");
+                item.setInsuranceTotal100(insuranceTotal == null ? BigDecimal.ZERO : insuranceTotal);
+                BigDecimal insurancePatient = getBigDecimal(row, "insurance_total_patient");
+                item.setInsuranceCoPayment(insurancePatient == null ? BigDecimal.ZERO : insurancePatient);
+                BigDecimal insuranceShare = getBigDecimal(row, "insurance_total_insurance");
+                item.setInsuranceRssb(insuranceShare == null ? BigDecimal.ZERO : insuranceShare);
+            }
+        }
+    }
+
+    @Override
+    public List<ReconciliationMismatchDiagnostic> getReconciliationMismatchDiagnostics(List<Integer> globalBillIds,
+            Date startDate, Date endDate, Date etlStartDate) {
+        if (globalBillIds == null || globalBillIds.isEmpty() || startDate == null || endDate == null) {
+            return Collections.emptyList();
+        }
+        SQLQuery query = sessionFactory.getCurrentSession()
+                .createSQLQuery(ReconciliationBillSummarySql.mismatchDiagnosticsSql());
+        query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+        query.setParameterList("globalBillIds", globalBillIds);
+        query.setTimestamp("startDate", startDate);
+        query.setTimestamp("endDate", endDate);
+        query.setTimestamp("etlStartDate", etlStartDate != null ? etlStartDate : new Date(0L));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> resultSet = query.list();
+        List<ReconciliationMismatchDiagnostic> diagnostics =
+                new ArrayList<ReconciliationMismatchDiagnostic>(resultSet.size());
+        for (Map<String, Object> row : resultSet) {
+            ReconciliationMismatchDiagnostic diagnostic = new ReconciliationMismatchDiagnostic();
+            diagnostic.setGlobalBillId(getInt(row, "global_bill_id"));
+            diagnostic.setInsuranceId(getInt(row, "insurance_id"));
+            Integer insuranceRows = getInt(row, "insurance_rows");
+            diagnostic.setInsuranceRows(insuranceRows == null ? 0 : insuranceRows.intValue());
+            diagnostic.setInsuranceTotalAllPeriods(getBigDecimal(row, "insurance_total_all"));
+            diagnostic.setInsuranceTotalOutsideWindow(getBigDecimal(row, "insurance_total_outside"));
+            diagnostic.setInsuranceRate(getBigDecimal(row, "insurance_rate"));
+            diagnostic.setInsuranceFlatFee(getBigDecimal(row, "insurance_flat_fee"));
+            diagnostic.setInsuranceLoadedAt(asDate(row.get("insurance_loaded_at")));
+            diagnostic.setBillLoadedAt(asDate(row.get("bill_loaded_at")));
+            diagnostic.setSourceTotal(getBigDecimal(row, "source_total"));
+            diagnostic.setSourceTotalBeforeEtlStart(getBigDecimal(row, "source_total_before_etl_start"));
+            Integer withoutQuantity = getInt(row, "items_without_quantity");
+            diagnostic.setItemsWithoutQuantity(withoutQuantity == null ? 0 : withoutQuantity.intValue());
+            diagnostic.setSourceLastChange(asDate(row.get("source_last_change")));
+            diagnostics.add(diagnostic);
+        }
+        return diagnostics;
+    }
+
+    private static ReconciliationBillSummaryItem mapReconciliationBillSummaryRow(Map<String, Object> row) {
+        ReconciliationBillSummaryItem item = new ReconciliationBillSummaryItem();
+        item.setGlobalBillId(getInt(row, "global_bill_id"));
+        item.setAdmissionId(getInt(row, "admission_id"));
+        item.setVoucherId(getString(row, "voucher_id"));
+        item.setPatientNames(getString(row, "patient_names"));
+        item.setPatientIdentifier(getString(row, "patient_id"));
+        item.setPatientNid(getString(row, "patient_nid"));
+        item.setInsuranceName(getString(row, "insurance_name"));
+        item.setAdmissionDate(asDate(row.get("admission_date")));
+        item.setDischargeDate(asDate(row.get("discharge_date")));
+        Integer itemCount = getInt(row, "item_count");
+        item.setItemCount(itemCount == null ? 0 : itemCount.intValue());
+        BigDecimal billTotal = getBigDecimal(row, "bill_total_100");
+        item.setBillTotal100(billTotal == null ? BigDecimal.ZERO : billTotal);
+        BigDecimal billCoPay = getBigDecimal(row, "bill_co_payment");
+        item.setBillCoPayment(billCoPay == null ? BigDecimal.ZERO : billCoPay);
+        BigDecimal billRssb = getBigDecimal(row, "bill_rssb");
+        item.setBillRssb(billRssb == null ? BigDecimal.ZERO : billRssb);
+        item.setInsuranceTotal100(getBigDecimal(row, "insurance_total_100"));
+        item.setInsuranceCoPayment(getBigDecimal(row, "insurance_total_patient"));
+        item.setInsuranceRssb(getBigDecimal(row, "insurance_total_insurance"));
+        Object locked = row.get("recovery_locked");
+        if (locked instanceof Boolean) {
+            item.setRecoveryLocked((Boolean) locked);
+        } else if (locked instanceof Number) {
+            item.setRecoveryLocked(((Number) locked).intValue() != 0);
+        } else if (locked != null) {
+            item.setRecoveryLocked("1".equals(locked.toString()) || "true".equalsIgnoreCase(locked.toString()));
+        } else {
+            item.setRecoveryLocked(Boolean.FALSE);
+        }
+        return item;
     }
 
     @Override
@@ -3490,5 +3908,375 @@ public class HibernateBillingDAO implements BillingDAO {
 			criteria.setMaxResults(maxResults);
 		}
 		return criteria.list();
+	}
+
+	@Override
+	public List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit) {
+		if (from == null || to == null || limit <= 0) {
+			return Collections.emptyList();
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT irembo_http_log_id AS id, started_at AS started_at, duration_ms AS duration_ms, "
+						+ "http_method AS http_method, url AS url, http_status AS http_status, "
+						+ "error_message AS error_message "
+						+ "FROM moh_bill_irembo_http_log "
+						+ "WHERE started_at >= :fromDate AND started_at <= :toDate "
+						+ "ORDER BY started_at DESC, irembo_http_log_id DESC");
+		query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+		query.setTimestamp("fromDate", from);
+		query.setTimestamp("toDate", to);
+		query.setMaxResults(Math.min(limit, 100));
+		return mapIremboLogs(query.list(), false);
+	}
+
+	@Override
+	public IremboHttpLog getIremboHttpLog(Long id) {
+		if (id == null) {
+			return null;
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT irembo_http_log_id AS id, started_at AS started_at, duration_ms AS duration_ms, "
+						+ "http_method AS http_method, url AS url, http_status AS http_status, "
+						+ "request_body AS request_body, response_body AS response_body, "
+						+ "error_message AS error_message "
+						+ "FROM moh_bill_irembo_http_log WHERE irembo_http_log_id = :id");
+		query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+		query.setLong("id", id);
+		List<IremboHttpLog> rows = mapIremboLogs(query.list(), true);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	public List<IremboHttpMinute> listIremboHttpMinutes(Date from, Date to) {
+		List<IremboHttpMinute> minutes = new ArrayList<IremboHttpMinute>();
+		if (from == null || to == null) {
+			return minutes;
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT DATE_FORMAT(started_at, '%Y-%m-%d %H:%i') AS minute_key, "
+						+ "COUNT(*) AS request_count, AVG(duration_ms) AS avg_duration_ms "
+						+ "FROM moh_bill_irembo_http_log "
+						+ "WHERE started_at >= :fromDate AND started_at <= :toDate "
+						+ "GROUP BY DATE_FORMAT(started_at, '%Y-%m-%d %H:%i') "
+						+ "ORDER BY minute_key");
+		query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+		query.setTimestamp("fromDate", from);
+		query.setTimestamp("toDate", to);
+		List<?> rows = query.list();
+		if (rows == null) {
+			return minutes;
+		}
+		SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+		for (Object row : rows) {
+			if (!(row instanceof Map)) {
+				continue;
+			}
+			Map<?, ?> values = (Map<?, ?>) row;
+			String key = values.get("minute_key") == null ? null : values.get("minute_key").toString();
+			if (key == null) {
+				continue;
+			}
+			try {
+				int count = intValue(values.get("request_count"));
+				Integer average = count <= 0 ? null : Integer.valueOf((int) Math.round(doubleValue(values.get("avg_duration_ms"))));
+				minutes.add(new IremboHttpMinute(format.parse(key), count, average));
+			}
+			catch (ParseException ex) {
+				log.warn("Skipping Irembo HTTP minute " + key, ex);
+			}
+		}
+		return minutes;
+	}
+
+	@Override
+	public int purgeIremboHttpLogsBefore(Date cutoff, int batchSize) {
+		if (cutoff == null || batchSize <= 0) {
+			return 0;
+		}
+		int batch = Math.min(batchSize, 1000);
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"DELETE FROM moh_bill_irembo_http_log WHERE started_at < :cutoff "
+						+ "ORDER BY started_at, irembo_http_log_id LIMIT " + batch);
+		query.setTimestamp("cutoff", cutoff);
+		return query.executeUpdate();
+	}
+
+	@Override
+	public List<InsuranceReportGroup> getInsuranceReportGroups(boolean includeRetired) {
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT g.rc_insurance_group_id AS id, g.uuid AS uuid, g.name AS name, g.sort_weight AS sort_weight, "
+						+ "g.voided AS voided FROM rc_insurance_group g "
+						+ (includeRetired ? "" : "WHERE g.voided = 0 ")
+						+ "ORDER BY g.voided, g.sort_weight, g.name, g.rc_insurance_group_id");
+		query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+		List<?> rows = query.list();
+		List<InsuranceReportGroup> groups = new ArrayList<InsuranceReportGroup>();
+		Map<Integer, InsuranceReportGroup> byId = new HashMap<Integer, InsuranceReportGroup>();
+		if (rows != null) {
+			for (Object row : rows) {
+				Map<?, ?> values = (Map<?, ?>) row;
+				InsuranceReportGroup group = new InsuranceReportGroup();
+				group.setId(intValue(values.get("id")));
+				group.setUuid(text(values.get("uuid")));
+				group.setName(text(values.get("name")));
+				group.setSortWeight(intValue(values.get("sort_weight")));
+				Object voided = values.get("voided");
+				group.setVoided(voided instanceof Boolean ? (Boolean) voided : intValue(voided) != 0);
+				groups.add(group);
+				byId.put(group.getId(), group);
+			}
+		}
+		if (byId.isEmpty()) {
+			return groups;
+		}
+		SQLQuery members = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT rc_insurance_group_id, insurance_id FROM rc_insurance_group_member "
+						+ "WHERE voided = 0 AND rc_insurance_group_id IN (:groupIds) ORDER BY insurance_id");
+		members.setParameterList("groupIds", byId.keySet());
+		List<?> memberRows = members.list();
+		if (memberRows != null) {
+			for (Object row : memberRows) {
+				Object[] values = (Object[]) row;
+				InsuranceReportGroup group = byId.get(intValue(values[0]));
+				if (group != null) {
+					group.getInsuranceIds().add(intValue(values[1]));
+				}
+			}
+		}
+		return groups;
+	}
+
+	@Override
+	public InsuranceReportGroup getInsuranceReportGroup(Integer groupId) {
+		if (groupId == null) {
+			return null;
+		}
+		for (InsuranceReportGroup group : getInsuranceReportGroups(true)) {
+			if (groupId.equals(group.getId())) {
+				return group;
+			}
+		}
+		return null;
+	}
+
+	@Override
+	public Integer createInsuranceReportGroup(String name, int sortWeight, Integer creatorId) {
+		String uuid = UUID.randomUUID().toString();
+		SQLQuery insert = sessionFactory.getCurrentSession().createSQLQuery(
+				"INSERT INTO rc_insurance_group (uuid, name, sort_weight, creator, date_created, voided) "
+						+ "VALUES (:uuid, :name, :sortWeight, :creator, NOW(), 0)");
+		insert.setString("uuid", uuid);
+		insert.setString("name", name);
+		insert.setInteger("sortWeight", sortWeight);
+		insert.setInteger("creator", creatorId);
+		insert.executeUpdate();
+		SQLQuery id = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT rc_insurance_group_id FROM rc_insurance_group WHERE uuid = :uuid");
+		id.setString("uuid", uuid);
+		return intValue(id.uniqueResult());
+	}
+
+	@Override
+	public void updateInsuranceReportGroup(Integer groupId, String name, int sortWeight, Integer changedById) {
+		SQLQuery update = sessionFactory.getCurrentSession().createSQLQuery(
+				"UPDATE rc_insurance_group SET name = :name, sort_weight = :sortWeight, changed_by = :changedBy, "
+						+ "date_changed = NOW() WHERE rc_insurance_group_id = :groupId");
+		update.setString("name", name);
+		update.setInteger("sortWeight", sortWeight);
+		update.setInteger("changedBy", changedById);
+		update.setInteger("groupId", groupId);
+		update.executeUpdate();
+	}
+
+	@Override
+	public void retireInsuranceReportGroup(Integer groupId, Integer userId, String reason) {
+		SQLQuery members = sessionFactory.getCurrentSession().createSQLQuery(
+				"UPDATE rc_insurance_group_member SET voided = 1, voided_by = :userId, date_voided = NOW(), "
+						+ "void_reason = :reason WHERE rc_insurance_group_id = :groupId AND voided = 0");
+		members.setInteger("userId", userId);
+		members.setString("reason", reason);
+		members.setInteger("groupId", groupId);
+		members.executeUpdate();
+		SQLQuery group = sessionFactory.getCurrentSession().createSQLQuery(
+				"UPDATE rc_insurance_group SET voided = 1, voided_by = :userId, date_voided = NOW(), "
+						+ "void_reason = :reason WHERE rc_insurance_group_id = :groupId AND voided = 0");
+		group.setInteger("userId", userId);
+		group.setString("reason", reason);
+		group.setInteger("groupId", groupId);
+		group.executeUpdate();
+	}
+
+	@Override
+	public void setInsuranceReportGroupMembers(Integer groupId, Collection<Integer> insuranceIds, Integer userId) {
+		Set<Integer> wanted = new LinkedHashSet<Integer>();
+		if (insuranceIds != null) {
+			for (Integer insuranceId : insuranceIds) {
+				if (insuranceId != null) {
+					wanted.add(insuranceId);
+				}
+			}
+		}
+		String dropRemoved = "UPDATE rc_insurance_group_member SET voided = 1, voided_by = :userId, "
+				+ "date_voided = NOW(), void_reason = 'Removed from group' "
+				+ "WHERE rc_insurance_group_id = :groupId AND voided = 0"
+				+ (wanted.isEmpty() ? "" : " AND insurance_id NOT IN (:insuranceIds)");
+		SQLQuery removed = sessionFactory.getCurrentSession().createSQLQuery(dropRemoved);
+		removed.setInteger("userId", userId);
+		removed.setInteger("groupId", groupId);
+		if (!wanted.isEmpty()) {
+			removed.setParameterList("insuranceIds", wanted);
+		}
+		removed.executeUpdate();
+		if (wanted.isEmpty()) {
+			return;
+		}
+		SQLQuery moved = sessionFactory.getCurrentSession().createSQLQuery(
+				"UPDATE rc_insurance_group_member SET voided = 1, voided_by = :userId, date_voided = NOW(), "
+						+ "void_reason = 'Moved to another group' "
+						+ "WHERE rc_insurance_group_id <> :groupId AND voided = 0 AND insurance_id IN (:insuranceIds)");
+		moved.setInteger("userId", userId);
+		moved.setInteger("groupId", groupId);
+		moved.setParameterList("insuranceIds", wanted);
+		moved.executeUpdate();
+		SQLQuery existing = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT insurance_id FROM rc_insurance_group_member "
+						+ "WHERE rc_insurance_group_id = :groupId AND voided = 0");
+		existing.setInteger("groupId", groupId);
+		Set<Integer> present = new HashSet<Integer>();
+		for (Object value : existing.list()) {
+			present.add(intValue(value));
+		}
+		for (Integer insuranceId : wanted) {
+			if (present.contains(insuranceId)) {
+				continue;
+			}
+			SQLQuery insert = sessionFactory.getCurrentSession().createSQLQuery(
+					"INSERT INTO rc_insurance_group_member (uuid, rc_insurance_group_id, insurance_id, creator, "
+							+ "date_created, voided) VALUES (:uuid, :groupId, :insuranceId, :creator, NOW(), 0)");
+			insert.setString("uuid", UUID.randomUUID().toString());
+			insert.setInteger("groupId", groupId);
+			insert.setInteger("insuranceId", insuranceId);
+			insert.setInteger("creator", userId);
+			insert.executeUpdate();
+		}
+	}
+
+	@Override
+	public List<IremboHttpLog> listUnforwardedIremboHttpLogs(int limit, int maxAttempts) {
+		if (limit <= 0 || maxAttempts <= 0) {
+			return Collections.emptyList();
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT irembo_http_log_id AS id, started_at AS started_at, duration_ms AS duration_ms, "
+						+ "http_method AS http_method, url AS url, http_status AS http_status, "
+						+ "request_body AS request_body, response_body AS response_body, "
+						+ "error_message AS error_message "
+						+ "FROM moh_bill_irembo_http_log "
+						+ "WHERE forwarded_at IS NULL AND forward_attempts < :maxAttempts "
+						+ "ORDER BY irembo_http_log_id");
+		query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
+		query.setInteger("maxAttempts", maxAttempts);
+		query.setMaxResults(Math.min(limit, 500));
+		return mapIremboLogs(query.list(), true);
+	}
+
+	@Override
+	public int countIremboHttpLogsOutOfAttempts(Collection<Long> ids, int maxAttempts) {
+		if (ids == null || ids.isEmpty()) {
+			return 0;
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"SELECT COUNT(*) FROM moh_bill_irembo_http_log "
+						+ "WHERE irembo_http_log_id IN (:ids) AND forwarded_at IS NULL AND forward_attempts >= :maxAttempts");
+		query.setParameterList("ids", ids);
+		query.setInteger("maxAttempts", maxAttempts);
+		return intValue(query.uniqueResult());
+	}
+
+	@Override
+	public int recordIremboHttpLogForwardFailure(Collection<Long> ids) {
+		if (ids == null || ids.isEmpty()) {
+			return 0;
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"UPDATE moh_bill_irembo_http_log SET forward_attempts = forward_attempts + 1 "
+						+ "WHERE irembo_http_log_id IN (:ids) AND forwarded_at IS NULL");
+		query.setParameterList("ids", ids);
+		return query.executeUpdate();
+	}
+
+	@Override
+	public int markIremboHttpLogsForwarded(Collection<Long> ids, Date forwardedAt) {
+		if (ids == null || ids.isEmpty() || forwardedAt == null) {
+			return 0;
+		}
+		SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(
+				"UPDATE moh_bill_irembo_http_log SET forwarded_at = :forwardedAt "
+						+ "WHERE irembo_http_log_id IN (:ids) AND forwarded_at IS NULL");
+		query.setTimestamp("forwardedAt", forwardedAt);
+		query.setParameterList("ids", ids);
+		return query.executeUpdate();
+	}
+
+	private static List<IremboHttpLog> mapIremboLogs(List<?> rows, boolean includeBodies) {
+		List<IremboHttpLog> logs = new ArrayList<IremboHttpLog>();
+		if (rows == null) {
+			return logs;
+		}
+		for (Object row : rows) {
+			if (!(row instanceof Map)) {
+				continue;
+			}
+			Map<?, ?> values = (Map<?, ?>) row;
+			IremboHttpLog logRow = new IremboHttpLog();
+			logRow.setId(longValue(values.get("id")));
+			Object started = values.get("started_at");
+			if (started instanceof Date) {
+				logRow.setStartedAt((Date) started);
+			}
+			logRow.setDurationMs(intValue(values.get("duration_ms")));
+			logRow.setHttpMethod(text(values.get("http_method")));
+			logRow.setUrl(text(values.get("url")));
+			Object status = values.get("http_status");
+			logRow.setHttpStatus(status == null ? null : intValue(status));
+			logRow.setErrorMessage(text(values.get("error_message")));
+			if (includeBodies) {
+				logRow.setRequestBody(text(values.get("request_body")));
+				logRow.setResponseBody(text(values.get("response_body")));
+			}
+			logs.add(logRow);
+		}
+		return logs;
+	}
+
+	private static String text(Object value) {
+		return value == null ? null : value.toString();
+	}
+
+	private static int intValue(Object value) {
+		if (value == null) {
+			return 0;
+		}
+		if (value instanceof Number) {
+			return ((Number) value).intValue();
+		}
+		return Integer.parseInt(value.toString());
+	}
+
+	private static long longValue(Object value) {
+		if (value instanceof Number) {
+			return ((Number) value).longValue();
+		}
+		return value == null ? 0L : Long.parseLong(value.toString());
+	}
+
+	private static double doubleValue(Object value) {
+		if (value == null) {
+			return 0d;
+		}
+		if (value instanceof Number) {
+			return ((Number) value).doubleValue();
+		}
+		return Double.parseDouble(value.toString());
 	}
 }

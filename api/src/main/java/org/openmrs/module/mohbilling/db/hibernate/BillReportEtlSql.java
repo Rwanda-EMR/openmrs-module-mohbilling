@@ -130,11 +130,11 @@ final class BillReportEtlSql {
 				+ "etl_loaded_at = NOW()";
 	}
 
-	static String reportSql(boolean filterInsuranceId, boolean filterCategory) {
-		return reportSql(filterInsuranceId, filterCategory, false);
+	static String reportSql(boolean filterInsuranceId, boolean filterGroup) {
+		return reportSql(filterInsuranceId, filterGroup, false);
 	}
 
-	static String reportSql(boolean filterInsuranceId, boolean filterCategory, boolean excludeInsuranceName) {
+	static String reportSql(boolean filterInsuranceId, boolean filterGroup, boolean excludeInsuranceName) {
 		StringBuilder sql = new StringBuilder();
 		sql.append("SELECT patient_service_bill_id, admission_id, visit_id, global_bill_id, consommation_id, ")
 				.append("admission_date, discharge_date, visit_start_date, visit_end_date, admission_status, ward_type, ")
@@ -147,22 +147,44 @@ final class BillReportEtlSql {
 				.append("product_quantity, product_cost, co_payment, rssb_payment, total_invoice, ")
 				.append("transfer_available, transfer_id, transfer_validity ")
 				.append("FROM ").append(TABLE).append(" ")
-				.append(reportWhereSql(filterInsuranceId, filterCategory, excludeInsuranceName))
+				.append(reportWhereSql(filterInsuranceId, filterGroup, excludeInsuranceName))
 				.append("ORDER BY admission_date ASC, patient_service_bill_id ASC");
 		return sql.toString();
 	}
 
-	static String reportCountSql(boolean filterInsuranceId, boolean filterCategory, boolean excludeInsuranceName) {
+	static String reportCountSql(boolean filterInsuranceId, boolean filterGroup, boolean excludeInsuranceName) {
 		return "SELECT COUNT(*) FROM " + TABLE + " "
-				+ reportWhereSql(filterInsuranceId, filterCategory, excludeInsuranceName);
+				+ reportWhereSql(filterInsuranceId, filterGroup, excludeInsuranceName);
 	}
 
-	private static String reportWhereSql(boolean filterInsuranceId, boolean filterCategory,
+	/** One denormalized header row for a global bill (patient/provider/diagnosis fields). */
+	static String headerByGlobalBillIdSql() {
+		StringBuilder sql = new StringBuilder();
+		sql.append("SELECT patient_service_bill_id, admission_id, visit_id, global_bill_id, consommation_id, ")
+				.append("admission_date, discharge_date, visit_start_date, visit_end_date, admission_status, ward_type, ")
+				.append("insurance_id, insurance_category, insurance_name, card_number, voucher_id, ")
+				.append("patient_id, patient_names, patient_nid, household_head_nid, patient_phone, payment_phone, ")
+				.append("patient_dob, patient_gender, social_registry_level, ")
+				.append("provider_name, provider_qualification, provider_phone, provider_registration, ")
+				.append("primary_diagnosis, confirmed_by_lab_imaging, icd11_code, ")
+				.append("item_date, product_name, product_code, product_type, product_category, product_unit, ")
+				.append("product_quantity, product_cost, co_payment, rssb_payment, total_invoice, ")
+				.append("transfer_available, transfer_id, transfer_validity ")
+				.append("FROM ").append(TABLE).append(" ")
+				.append("WHERE global_bill_id = :globalBillId ")
+				.append("ORDER BY patient_service_bill_id ASC LIMIT 1");
+		return sql.toString();
+	}
+
+	private static String reportWhereSql(boolean filterInsuranceId, boolean filterGroup,
 			boolean excludeInsuranceName) {
 		StringBuilder sql = new StringBuilder();
-		sql.append("WHERE admission_date >= :startDate AND admission_date <= :endDate ");
-		if (filterCategory) {
-			sql.append("AND LOWER(insurance_category) = LOWER(:insuranceCategory) ");
+		// Period = calendar month of item_date (created/clinical), matching Insurance report_period_month.
+		sql.append("WHERE item_date IS NOT NULL ")
+				.append("AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) ")
+				.append("AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) ");
+		if (filterGroup) {
+			sql.append("AND ").append(InsuranceGroupSql.memberOf("insurance_id"));
 		} else if (filterInsuranceId) {
 			sql.append("AND insurance_id = :insuranceId ");
 		}

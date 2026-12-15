@@ -120,6 +120,8 @@ public class MohBillingPatientBillPaymentFormController extends
 			mav.addObject("patientAccount", PatientAccountUtil.getPatientAccountByPatient(consommation.getBeneficiary().getPatient()));
 			mav.addObject("iremboPayEnabled", isIremboPayEnabled());
 			mav.addObject("iremboPhoneNumber", resolveIremboPhoneNumber(consommation));
+			mav.addObject("billEditLocked",
+					PatientBillUtil.isIremboOrPaymentLocked(consommation.getPatientBill()));
 
 		} catch (Exception e) {
 			log.error(">>>>MOH>>BILLING>> " + e.getMessage());
@@ -437,6 +439,12 @@ public class MohBillingPatientBillPaymentFormController extends
 	private BillPayment handlebillTransfer(HttpServletRequest request) {
 		Consommation consommation = ConsommationUtil.getConsommation(Integer.parseInt(request.getParameter("consommationId")));
 		PatientBill oldPatientBill = consommation.getPatientBill();
+		String transferLock = PatientBillUtil.getIremboOrPaymentLockReason(oldPatientBill);
+		if (transferLock != null) {
+			request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR,
+					"Bill transfer not allowed: " + transferLock + ".");
+			return null;
+		}
 		InsuranceBill oldInsuranceBill = consommation.getInsuranceBill();
 		Set<PatientServiceBill> servicesBill = consommation.getBillItems();
 		String newCardNumber = request.getParameter("newCardNumber");
@@ -547,6 +555,16 @@ public class MohBillingPatientBillPaymentFormController extends
 
 	//=====================================================
 	private BillPayment handleBillTransferItems(HttpServletRequest request) {
+		Consommation sourceConsommation = ConsommationUtil.getConsommation(
+				Integer.parseInt(request.getParameter("consommationId")));
+		String itemTransferLock = PatientBillUtil.getIremboOrPaymentLockReason(
+				sourceConsommation != null ? sourceConsommation.getPatientBill() : null);
+		if (itemTransferLock != null) {
+			request.getSession().setAttribute(WebConstants.OPENMRS_ERROR_ATTR,
+					"Item transfer not allowed: " + itemTransferLock + ".");
+			return null;
+		}
+
 		Map<String, String[]> parameterMap = request.getParameterMap();
 		int lastNoneCons=0;
 		for (String  parameterName : parameterMap.keySet()) {

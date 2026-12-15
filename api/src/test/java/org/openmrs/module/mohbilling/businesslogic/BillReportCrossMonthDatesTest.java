@@ -64,6 +64,35 @@ public class BillReportCrossMonthDatesTest {
 		Assert.assertFalse(BillReportUtil.sameYearMonth(date(2026, Calendar.JULY, 31), date(2026, Calendar.AUGUST, 1)));
 	}
 
+	@Test
+	public void resolveSameMonthReportDates_shouldUseMaxCreatedWhenOpenInPastMonth() {
+		BillReportUtil.MonthCreatedBounds bounds = new BillReportUtil.MonthCreatedBounds();
+		bounds.include(date(2026, Calendar.NOVEMBER, 10, 8, 0, 0));
+		bounds.include(date(2026, Calendar.NOVEMBER, 18, 16, 0, 0));
+		Date admission = date(2026, Calendar.NOVEMBER, 8);
+		Date today = date(2026, Calendar.DECEMBER, 14);
+
+		BillReportUtil.ReportPeriodDates dates = BillReportUtil.resolveSameMonthReportDates(admission, bounds, null,
+				today);
+
+		Assert.assertEquals(admission, dates.getAdmissionDate());
+		Assert.assertEquals(bounds.getMaxCreated(), dates.getDischargeDate());
+	}
+
+	@Test
+	public void resolveSameMonthReportDates_shouldPreferRealClosing() {
+		BillReportUtil.MonthCreatedBounds bounds = new BillReportUtil.MonthCreatedBounds();
+		bounds.include(date(2026, Calendar.NOVEMBER, 10));
+		Date admission = date(2026, Calendar.NOVEMBER, 8);
+		Date closing = date(2026, Calendar.NOVEMBER, 27, 23, 59, 0);
+		Date today = date(2026, Calendar.DECEMBER, 14);
+
+		BillReportUtil.ReportPeriodDates dates = BillReportUtil.resolveSameMonthReportDates(admission, bounds, closing,
+				today);
+
+		Assert.assertEquals(closing, dates.getDischargeDate());
+	}
+
 	private static Date date(int year, int month, int day) {
 		return date(year, month, day, 0, 0, 0);
 	}

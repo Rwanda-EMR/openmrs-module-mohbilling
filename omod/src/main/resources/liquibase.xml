@@ -2902,6 +2902,105 @@
 		</createIndex>
 	</changeSet>
 
+	<changeSet id="moh_bill_paid_service_bill_paid_quantity_scale2" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<columnExists tableName="moh_bill_paid_service_bill" columnName="paid_quantity"/>
+		</preConditions>
+		<comment>
+			Widen paid_quantity so fractional PSB qty neither truncates to 0 (&lt;0.5)
+			nor rounds to an integer (&gt;=0.5). Aligns cashier/paid-line due with bill composition.
+		</comment>
+		<modifyDataType tableName="moh_bill_paid_service_bill" columnName="paid_quantity"
+				newDataType="decimal(20,2)"/>
+	</changeSet>
+
+	<changeSet id="moh_bill_global_bill_recovery_locked_20261206" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<not>
+				<columnExists tableName="moh_bill_global_bill" columnName="recovery_locked"/>
+			</not>
+		</preConditions>
+		<comment>Recovery lock for reconciliation verification (blocks billing line edits)</comment>
+		<addColumn tableName="moh_bill_global_bill">
+			<column name="recovery_locked" type="boolean" defaultValueBoolean="false">
+				<constraints nullable="false"/>
+			</column>
+			<column name="recovery_locked_by" type="int"/>
+			<column name="recovery_locked_date" type="datetime"/>
+			<column name="recovery_lock_reason" type="text"/>
+		</addColumn>
+		<addForeignKeyConstraint constraintName="moh_bill_gb_recovery_locked_by_fk"
+				baseTableName="moh_bill_global_bill"
+				baseColumnNames="recovery_locked_by"
+				referencedTableName="users"
+				referencedColumnNames="user_id"/>
+		<createIndex tableName="moh_bill_global_bill" indexName="idx_moh_bill_gb_recovery_locked">
+			<column name="recovery_locked"/>
+		</createIndex>
+	</changeSet>
+
+	<changeSet id="moh_bill_irembo_http_log_20261208" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<not>
+				<tableExists tableName="moh_bill_irembo_http_log"/>
+			</not>
+		</preConditions>
+		<comment>Irembo Pay HTTP call timing, kept for 7 days</comment>
+		<createTable tableName="moh_bill_irembo_http_log">
+			<column name="irembo_http_log_id" type="bigint" autoIncrement="true">
+				<constraints primaryKey="true" nullable="false"/>
+			</column>
+			<column name="started_at" type="datetime">
+				<constraints nullable="false"/>
+			</column>
+			<column name="duration_ms" type="int">
+				<constraints nullable="false"/>
+			</column>
+			<column name="http_method" type="varchar(8)">
+				<constraints nullable="false"/>
+			</column>
+			<column name="url" type="varchar(500)">
+				<constraints nullable="false"/>
+			</column>
+			<column name="http_status" type="int"/>
+			<column name="request_body" type="mediumtext"/>
+			<column name="response_body" type="mediumtext"/>
+			<column name="error_message" type="varchar(1000)"/>
+		</createTable>
+		<createIndex tableName="moh_bill_irembo_http_log" indexName="idx_moh_bill_irembo_http_started">
+			<column name="started_at"/>
+		</createIndex>
+	</changeSet>
+
+	<changeSet id="moh_bill_irembo_http_log_forwarded_20261214" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<tableExists tableName="moh_bill_irembo_http_log"/>
+			<not>
+				<columnExists tableName="moh_bill_irembo_http_log" columnName="forwarded_at"/>
+			</not>
+		</preConditions>
+		<comment>When the row was accepted by Irembo Checker</comment>
+		<addColumn tableName="moh_bill_irembo_http_log">
+			<column name="forwarded_at" type="datetime"/>
+		</addColumn>
+		<createIndex tableName="moh_bill_irembo_http_log" indexName="idx_moh_bill_irembo_http_forwarded">
+			<column name="forwarded_at"/>
+			<column name="irembo_http_log_id"/>
+		</createIndex>
+	</changeSet>
+
+	<changeSet id="rc_insurance_group_20261214" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<not><tableExists tableName="rc_insurance_group"/></not>
+		</preConditions>
+		<comment>Recovery-owned insurance groups for Bill Report and Insurance Report filters</comment>
+		<createTable tableName="rc_insurance_group">
+			<column name="rc_insurance_group_id" type="int" autoIncrement="true">
+				<constraints primaryKey="true" nullable="false"/>
+			</column>
+			<column name="uuid" type="char(38)"><constraints nullable="false" unique="true"/></column>
+			<column name="name" type="varchar(100)"><constraints nullable="false"/></column>
+			<column name="sort_weight" type="int" defaultValueNumeric="100"><constraints nullable="false"/></column>
 	<changeSet id="RWA-1144-bill-verification-reason" author="bniyonshuti">
 		<preConditions onFail="MARK_RAN">
 			<not><tableExists tableName="moh_bill_verification_reason"/></not>
@@ -2951,6 +3050,31 @@
 			<column name="date_voided" type="datetime"/>
 			<column name="void_reason" type="varchar(255)"/>
 		</createTable>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_creator_fk"
+				baseTableName="rc_insurance_group" baseColumnNames="creator"
+				referencedTableName="users" referencedColumnNames="user_id"/>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_changed_by_fk"
+				baseTableName="rc_insurance_group" baseColumnNames="changed_by"
+				referencedTableName="users" referencedColumnNames="user_id"/>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_voided_by_fk"
+				baseTableName="rc_insurance_group" baseColumnNames="voided_by"
+				referencedTableName="users" referencedColumnNames="user_id"/>
+	</changeSet>
+
+	<changeSet id="rc_insurance_group_member_20261214" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<not><tableExists tableName="rc_insurance_group_member"/></not>
+		</preConditions>
+		<comment>Insurers in each Recovery insurance group; one active group per insurer</comment>
+		<createTable tableName="rc_insurance_group_member">
+			<column name="rc_insurance_group_member_id" type="int" autoIncrement="true">
+				<constraints primaryKey="true" nullable="false"/>
+			</column>
+			<column name="uuid" type="char(38)"><constraints nullable="false" unique="true"/></column>
+			<column name="rc_insurance_group_id" type="int"><constraints nullable="false"/></column>
+			<column name="insurance_id" type="int"><constraints nullable="false"/></column>
+			<column name="creator" type="int"><constraints nullable="false"/></column>
+			<column name="date_created" type="datetime"><constraints nullable="false"/></column>
 		<addForeignKeyConstraint constraintName="moh_bill_verification_global_bill_fk" baseTableName="moh_bill_verification"
 				baseColumnNames="global_bill_id" referencedTableName="moh_bill_global_bill" referencedColumnNames="global_bill_id"/>
 		<addForeignKeyConstraint constraintName="moh_bill_verification_creator_fk" baseTableName="moh_bill_verification" baseColumnNames="creator"
@@ -2983,6 +3107,62 @@
 			<column name="date_voided" type="datetime"/>
 			<column name="void_reason" type="varchar(255)"/>
 		</createTable>
+		<createIndex tableName="rc_insurance_group_member" indexName="rc_insurance_group_member_group_idx">
+			<column name="rc_insurance_group_id"/>
+			<column name="voided"/>
+		</createIndex>
+		<createIndex tableName="rc_insurance_group_member" indexName="rc_insurance_group_member_insurance_idx">
+			<column name="insurance_id"/>
+			<column name="voided"/>
+		</createIndex>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_member_group_fk"
+				baseTableName="rc_insurance_group_member" baseColumnNames="rc_insurance_group_id"
+				referencedTableName="rc_insurance_group" referencedColumnNames="rc_insurance_group_id"/>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_member_insurance_fk"
+				baseTableName="rc_insurance_group_member" baseColumnNames="insurance_id"
+				referencedTableName="moh_bill_insurance" referencedColumnNames="insurance_id"/>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_member_creator_fk"
+				baseTableName="rc_insurance_group_member" baseColumnNames="creator"
+				referencedTableName="users" referencedColumnNames="user_id"/>
+		<addForeignKeyConstraint constraintName="rc_insurance_group_member_voided_by_fk"
+				baseTableName="rc_insurance_group_member" baseColumnNames="voided_by"
+				referencedTableName="users" referencedColumnNames="user_id"/>
+	</changeSet>
+
+	<changeSet id="rc_insurance_group_seed_20261214" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<sqlCheck expectedResult="0">SELECT COUNT(*) FROM rc_insurance_group</sqlCheck>
+		</preConditions>
+		<comment>Start with MUTUELLE and RSSB groups taken once from moh_bill_insurance.category</comment>
+		<sql>
+			INSERT INTO rc_insurance_group (uuid, name, sort_weight, creator, date_created, voided)
+			SELECT UUID(), 'MUTUELLE', 10, MIN(user_id), NOW(), 0 FROM users;
+			INSERT INTO rc_insurance_group (uuid, name, sort_weight, creator, date_created, voided)
+			SELECT UUID(), 'RSSB', 20, MIN(user_id), NOW(), 0 FROM users;
+			INSERT INTO rc_insurance_group_member (uuid, rc_insurance_group_id, insurance_id, creator, date_created, voided)
+			SELECT UUID(), g.rc_insurance_group_id, i.insurance_id, g.creator, NOW(), 0
+			FROM moh_bill_insurance i, rc_insurance_group g
+			WHERE g.name = 'MUTUELLE' AND UPPER(TRIM(i.category)) = 'MUTUELLE' AND COALESCE(i.voided, 0) = 0;
+			INSERT INTO rc_insurance_group_member (uuid, rc_insurance_group_id, insurance_id, creator, date_created, voided)
+			SELECT UUID(), g.rc_insurance_group_id, i.insurance_id, g.creator, NOW(), 0
+			FROM moh_bill_insurance i, rc_insurance_group g
+			WHERE g.name = 'RSSB' AND UPPER(TRIM(i.category)) = 'RSSB' AND COALESCE(i.voided, 0) = 0;
+		</sql>
+	</changeSet>
+
+	<changeSet id="moh_bill_irembo_http_log_forward_attempts_20261214" author="moh-dev">
+		<preConditions onFail="MARK_RAN">
+			<tableExists tableName="moh_bill_irembo_http_log"/>
+			<not>
+				<columnExists tableName="moh_bill_irembo_http_log" columnName="forward_attempts"/>
+			</not>
+		</preConditions>
+		<comment>Failed sends to Irembo Checker; a row stops being sent after 5</comment>
+		<addColumn tableName="moh_bill_irembo_http_log">
+			<column name="forward_attempts" type="int" defaultValueNumeric="0">
+				<constraints nullable="false"/>
+			</column>
+		</addColumn>
 		<createIndex tableName="moh_bill_item_verification" indexName="idx_moh_bill_item_verification_bill">
 			<column name="global_bill_id"/>
 		</createIndex>

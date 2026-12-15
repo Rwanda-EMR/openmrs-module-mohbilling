@@ -12,6 +12,7 @@ import org.openmrs.module.mohbilling.irembo.util.IremboInvoiceResult;
 import org.openmrs.module.mohbilling.irembo.util.IremboPayInitiationResult;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -460,6 +461,16 @@ public interface BillingService {
 	 * @return GlobalBill
 	 */
 	public GlobalBill saveGlobalBill(GlobalBill globalBill);
+
+	/**
+	 * Recovery-locks a global bill and saves it. Billing owns the recovery-lock
+	 * columns on the global bill table; callers must not write those columns themselves.
+	 *
+	 * @param globalBillId bill to lock
+	 * @param reason why the bill is being locked
+	 * @return the saved global bill
+	 */
+	public GlobalBill lockGlobalBillForRecovery(Integer globalBillId, String reason);
 	
 	/**
 	 * @param globalBillId
@@ -483,12 +494,12 @@ public interface BillingService {
 
 	/**
 	 * Admissions whose admissionDate is between start and end (inclusive),
-	 * optionally filtered by a specific insurance or by insurance category
-	 * (e.g. MUTUELLE / RSSB). When {@code insuranceCategory} is set it takes
+	 * optionally filtered by a specific insurance or by a Recovery insurance group
+	 * (e.g. MUTUELLE / RSSB). When {@code insuranceGroupId} is set it takes
 	 * precedence over {@code insurance}.
 	 */
 	public List<Admission> getAdmissionsByAdmissionDate(Date startDate, Date endDate, Insurance insurance,
-			String insuranceCategory);
+			Integer insuranceGroupId);
 
 	/**
 	 * Non-voided admissions whose linked global bill has {@code closing_date >= closingDateFrom}.
@@ -718,10 +729,10 @@ public interface BillingService {
 	InsuranceReport getBillItemsReportByCategory(Integer insuranceId, Date startDate, Date endDate);
 
 	/**
-	 * Insurance Report extract with optional combined-category filter (MUTUELLE/RSSB).
-	 * When {@code insuranceCategory} is non-blank it takes precedence over {@code insuranceId}.
+	 * Insurance Report extract with an optional Recovery insurance group filter.
+	 * When {@code insuranceGroupId} is set it takes precedence over {@code insuranceId}.
 	 */
-	InsuranceReport getBillItemsReportByCategory(Integer insuranceId, String insuranceCategory, Date startDate,
+	InsuranceReport getBillItemsReportByCategory(Integer insuranceId, Integer insuranceGroupId, Date startDate,
 			Date endDate);
 
 	int refreshInsuranceReportEtl(Date refreshFrom, String imagingServiceIds, String procedureServiceIds);
@@ -781,19 +792,162 @@ public interface BillingService {
 	Integer getMaximumCashierReportSourcePaymentId();
 
 	List<BillReportItem> getBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId,
-			String insuranceCategory);
+			Integer insuranceGroupId);
 
 	List<BillReportItem> getBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId,
-			String insuranceCategory, String excludedInsuranceName, Integer firstResult, Integer maxResults);
+			Integer insuranceGroupId, String excludedInsuranceName, Integer firstResult, Integer maxResults);
 
-	int countBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId, String insuranceCategory,
+	int countBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId, Integer insuranceGroupId,
 			String excludedInsuranceName);
+
+	/**
+	 * One Bill Report ETL row for a global bill (header/patient/provider/diagnosis fields).
+	 */
+	BillReportItem getBillReportHeaderFromEtl(Integer globalBillId);
 
 	/**
 	 * Global bills present in Bill Report ETL or Insurance Report ETL but not both,
 	 * for the given admission-date range (all insurers).
 	 */
 	List<BillInsuranceReconciliationItem> getBillInsuranceReconciliation(Date startDate, Date endDate);
+
+	/**
+	 * Count of distinct vouchers in Bill Report ETL for reconciliation paging.
+	 */
+	int countReconciliationBillSummaries(Date startDate, Date endDate, Integer insuranceId,
+			Integer insuranceGroupId);
+
+	/**
+	 * Same count, limited to {@code allowedInsuranceIds}. Null means no extra limit.
+	 */
+	int countReconciliationBillSummaries(Date startDate, Date endDate, Integer insuranceId,
+			Integer insuranceGroupId, Collection<Integer> allowedInsuranceIds);
+
+	/**
+	 * Paginated voucher-level Bill vs Insurance Report comparison for reconciliation.
+	 */
+	List<ReconciliationBillSummaryItem> getReconciliationBillSummaries(Date startDate, Date endDate,
+			Integer insuranceId, Integer insuranceGroupId, Integer firstResult, Integer maxResults);
+
+	/**
+	 * Same page, limited to {@code allowedInsuranceIds}. Null means no extra limit.
+	 */
+	List<ReconciliationBillSummaryItem> getReconciliationBillSummaries(Date startDate, Date endDate,
+			Integer insuranceId, Integer insuranceGroupId, Integer firstResult, Integer maxResults,
+			Collection<Integer> allowedInsuranceIds);
+
+	/**
+	 * Distinct global bills in the Insurance Report extract (paging total).
+	 */
+	int countInsuranceReportGlobalBills(Integer insuranceId, Integer insuranceGroupId, Date startDate, Date endDate);
+
+	/**
+	 * Same count, limited to {@code allowedInsuranceIds}. Null means no extra limit.
+	 */
+	int countInsuranceReportGlobalBills(Integer insuranceId, Integer insuranceGroupId, Date startDate, Date endDate,
+			Collection<Integer> allowedInsuranceIds);
+
+	/**
+	 * One page of the Insurance Report extract, paged by global bill so month slices stay together.
+	 */
+	InsuranceReport getInsuranceReportPageFromEtl(Integer insuranceId, Integer insuranceGroupId, Date startDate,
+			Date endDate, int firstGlobalBill, int maxGlobalBills);
+
+	/**
+	 * Same page, limited to {@code allowedInsuranceIds}. Null means no extra limit.
+	 */
+	InsuranceReport getInsuranceReportPageFromEtl(Integer insuranceId, Integer insuranceGroupId, Date startDate,
+			Date endDate, int firstGlobalBill, int maxGlobalBills, Collection<Integer> allowedInsuranceIds);
+
+	/**
+	 * Subset of the given global bills that Recovery has locked.
+	 */
+	Set<Integer> getRecoveryLockedGlobalBillIds(Collection<Integer> globalBillIds);
+
+	/**
+	 * Bill 100% and Insurance Report 100% totals per insurer for an admission-date window.
+	 */
+	List<DashboardInsuranceTotal> getDashboardInsuranceTotals(Date startDate, Date endDate);
+
+	/**
+	 * Newest Irembo HTTP calls in the window. Bodies are omitted.
+	 */
+	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit);
+
+	/**
+	 * One Irembo HTTP call, including request and response bodies.
+	 */
+	IremboHttpLog getIremboHttpLog(Long id);
+
+	/**
+	 * Per-minute request counts and average durations, including minutes with no calls.
+	 */
+	List<IremboHttpMinute> getIremboHttpMinutes(Date from, Date to);
+
+	/**
+	 * Deletes up to {@code batchSize} log rows older than {@code cutoff}.
+	 */
+	int purgeIremboHttpLogsBefore(Date cutoff, int batchSize);
+
+	/** Bill vs Insurance summary of one voucher over every month, or null when it has no Bill ETL rows. */
+	ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId);
+
+	/** Every Insurance ETL month slice of one voucher. */
+	InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId);
+
+	/**
+	 * Recovery insurance groups ordered by sort weight then name, with their active insurer ids.
+	 */
+	List<InsuranceReportGroup> getInsuranceReportGroups(boolean includeRetired);
+
+	InsuranceReportGroup getInsuranceReportGroup(Integer groupId);
+
+	/** Active group with this name, ignoring case, or null. */
+	InsuranceReportGroup getInsuranceReportGroupByName(String name);
+
+	/**
+	 * Creates a group when {@code groupId} is null, otherwise renames it and changes its sort weight.
+	 * Requires {@link org.openmrs.module.mohbilling.businesslogic.BillingConstants#PRIVILEGE_MANAGE_INSURANCE_GROUPS}.
+	 */
+	InsuranceReportGroup saveInsuranceReportGroup(Integer groupId, String name, Integer sortWeight);
+
+	void retireInsuranceReportGroup(Integer groupId, String reason);
+
+	/** Makes these insurers the group's members, moving each one out of any other group. */
+	void setInsuranceReportGroupMembers(Integer groupId, Collection<Integer> insuranceIds);
+
+	/**
+	 * Oldest log rows, with bodies, that Irembo Checker has not accepted yet and that have failed fewer
+	 * than {@code maxAttempts} sends.
+	 */
+	List<IremboHttpLog> getUnforwardedIremboHttpLogs(int limit, int maxAttempts);
+
+	/**
+	 * Adds one failed send to each row still waiting for Irembo Checker.
+	 */
+	int recordIremboHttpLogForwardFailure(Collection<Long> ids);
+
+	/**
+	 * How many of these rows are still unsent and have used all {@code maxAttempts} sends.
+	 */
+	int countIremboHttpLogsOutOfAttempts(Collection<Long> ids, int maxAttempts);
+
+	/**
+	 * Records that Irembo Checker accepted these log rows.
+	 */
+	int markIremboHttpLogsForwarded(Collection<Long> ids, Date forwardedAt);
+
+	/**
+	 * Bill Report ETL totals (100%, co-payment, RSSB) per global bill for the admission-date window.
+	 */
+	List<ReconciliationBillSummaryItem> getBillReportTotalsByGlobalBillIds(List<Integer> globalBillIds,
+			Date startDate, Date endDate);
+
+	/**
+	 * Facts explaining Bill vs Insurance ETL total differences for the given global bills.
+	 */
+	List<ReconciliationMismatchDiagnostic> getReconciliationMismatchDiagnostics(List<Integer> globalBillIds,
+			Date startDate, Date endDate, Date etlStartDate);
 
 	int refreshBillReportEtl(Date refreshFrom);
 

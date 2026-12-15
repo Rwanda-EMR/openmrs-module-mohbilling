@@ -35,6 +35,7 @@ import org.openmrs.module.mohbilling.model.FacilityServicePrice;
 import org.openmrs.module.mohbilling.model.GlobalBill;
 import org.openmrs.module.mohbilling.model.Insurance;
 import org.openmrs.module.mohbilling.model.InsurancePolicy;
+import org.openmrs.module.mohbilling.model.InsuranceReportGroup;
 import org.openmrs.module.mohbilling.model.InsuranceRate;
 import org.openmrs.module.mohbilling.model.PatientServiceBill;
 import org.openmrs.module.mohbilling.service.BillingService;
@@ -74,10 +75,8 @@ public final class BillReportUtil {
 	private static final Pattern DIAGNOSIS_NAME_WITH_PAREN_CODE =
 			Pattern.compile("^(.+?)\\s*\\(\\s*([A-Za-z0-9][A-Za-z0-9./]*)\\s*\\)\\s*$");
 
-	/** Insurance categories shown as one combined option (all policies under that category). */
-	private static final List<String> COMBINED_INSURANCE_CATEGORIES = Collections.unmodifiableList(
-			Arrays.asList("MUTUELLE", "RSSB"));
-
+	public static final String FILTER_PREFIX_GROUP = "group:";
+	/** Legacy filter links; resolved to the insurance group with the same name. */
 	private static final String FILTER_PREFIX_CATEGORY = "category:";
 	private static final String FILTER_PREFIX_ID = "id:";
 
@@ -354,11 +353,11 @@ public final class BillReportUtil {
 	}
 
 	/**
-	 * Dropdown options for Bill Report insurance filter.
-	 * MUTUELLE and RSSB are one option each (by category); all other insurances
-	 * are listed individually by name.
+	 * Dropdown options for Bill Report and Insurance Report insurance filters.
+	 * Each Recovery insurance group with at least one listed member is one option;
+	 * insurers outside every group are listed individually by name.
 	 *
-	 * @return maps with keys {@code value} (e.g. {@code category:MUTUELLE} / {@code id:12})
+	 * @return maps with keys {@code value} (e.g. {@code group:3} / {@code id:12})
 	 *         and {@code label}
 	 */
 	public static List<Map<String, String>> buildInsuranceFilterOptions() {
@@ -368,28 +367,39 @@ public final class BillReportUtil {
 		}
 
 		String hiddenInsuranceName = InsuranceUtil.getHiddenInsuranceName();
-		Set<String> presentCombinedCategories = new HashSet<>();
-		List<Insurance> individual = new ArrayList<>();
+		Set<Integer> listedInsuranceIds = new HashSet<>();
 		for (Insurance insurance : all) {
-			if (insurance == null || Boolean.TRUE.equals(insurance.isVoided())
+			if (insurance == null || insurance.getInsuranceId() == null || Boolean.TRUE.equals(insurance.isVoided())
 					|| InsuranceUtil.isInsurance(insurance, hiddenInsuranceName)) {
 				continue;
 			}
-			String category = StringUtils.trimToEmpty(insurance.getCategory());
-			if (isCombinedInsuranceCategory(category)) {
-				presentCombinedCategories.add(category.toUpperCase(Locale.ROOT));
-			} else {
-				individual.add(insurance);
-			}
+			listedInsuranceIds.add(insurance.getInsuranceId());
 		}
 
 		List<Map<String, String>> options = new ArrayList<>();
-		for (String category : COMBINED_INSURANCE_CATEGORIES) {
-			if (presentCombinedCategories.contains(category)) {
+		Set<Integer> groupedInsuranceIds = new HashSet<>();
+		for (InsuranceReportGroup group : getService().getInsuranceReportGroups(false)) {
+			groupedInsuranceIds.addAll(group.getInsuranceIds());
+			boolean hasListedMember = false;
+			for (Integer insuranceId : group.getInsuranceIds()) {
+				if (listedInsuranceIds.contains(insuranceId)) {
+					hasListedMember = true;
+					break;
+				}
+			}
+			if (hasListedMember) {
 				Map<String, String> option = new LinkedHashMap<>();
-				option.put("value", FILTER_PREFIX_CATEGORY + category);
-				option.put("label", category);
+				option.put("value", FILTER_PREFIX_GROUP + group.getId());
+				option.put("label", group.getName());
 				options.add(option);
+			}
+		}
+
+		List<Insurance> individual = new ArrayList<>();
+		for (Insurance insurance : all) {
+			if (insurance != null && listedInsuranceIds.contains(insurance.getInsuranceId())
+					&& !groupedInsuranceIds.contains(insurance.getInsuranceId())) {
+				individual.add(insurance);
 			}
 		}
 
@@ -414,33 +424,43 @@ public final class BillReportUtil {
 		return options;
 	}
 
-	private static boolean isCombinedInsuranceCategory(String category) {
-		if (StringUtils.isBlank(category)) {
-			return false;
+	/**
+	 * Canonical filter value: {@code category:NAME} links saved before insurance groups existed
+	 * become {@code group:ID} of the active group with that name; other values pass through.
+	 */
+	public static String normalizeInsuranceFilterValue(String filterValue) {
+		if (StringUtils.isBlank(filterValue)) {
+			return filterValue;
 		}
-		for (String combined : COMBINED_INSURANCE_CATEGORIES) {
-			if (combined.equalsIgnoreCase(category.trim())) {
-				return true;
-			}
+		String value = filterValue.trim();
+		if (!value.startsWith(FILTER_PREFIX_CATEGORY)) {
+			return value;
 		}
-		return false;
+		InsuranceReportGroup group = getService()
+				.getInsuranceReportGroupByName(value.substring(FILTER_PREFIX_CATEGORY.length()));
+		return group != null ? FILTER_PREFIX_GROUP + group.getId() : null;
 	}
 
 	/**
-	 * Resolves a Bill Report insurance filter value into either a category or a
+	 * Resolves a Bill Report insurance filter value into either an insurance group or a
 	 * specific insurance. Exactly one of the returned fields is set (or both null
 	 * for "all").
 	 */
 	public static InsuranceFilter resolveInsuranceFilter(String filterValue) {
 		InsuranceFilter filter = new InsuranceFilter();
-		if (StringUtils.isBlank(filterValue)) {
+		String value = normalizeInsuranceFilterValue(filterValue);
+		if (StringUtils.isBlank(value)) {
 			return filter;
 		}
-		String value = filterValue.trim();
-		if (value.startsWith(FILTER_PREFIX_CATEGORY)) {
-			String category = value.substring(FILTER_PREFIX_CATEGORY.length()).trim();
-			if (StringUtils.isNotBlank(category)) {
-				filter.category = category.toUpperCase(Locale.ROOT);
+		if (value.startsWith(FILTER_PREFIX_GROUP)) {
+			try {
+				InsuranceReportGroup group = getService().getInsuranceReportGroup(
+						Integer.valueOf(value.substring(FILTER_PREFIX_GROUP.length()).trim()));
+				if (group != null && !group.isVoided()) {
+					filter.group = group;
+				}
+			} catch (NumberFormatException e) {
+				log.warn("Invalid insurance group filter: " + filterValue);
 			}
 			return filter;
 		}
@@ -465,14 +485,22 @@ public final class BillReportUtil {
 	/** Parsed Bill Report insurance dropdown selection. */
 	public static final class InsuranceFilter {
 		private Insurance insurance;
-		private String category;
+		private InsuranceReportGroup group;
 
 		public Insurance getInsurance() {
 			return insurance;
 		}
 
-		public String getCategory() {
-			return category;
+		public InsuranceReportGroup getGroup() {
+			return group;
+		}
+
+		public Integer getGroupId() {
+			return group != null ? group.getId() : null;
+		}
+
+		public String getGroupName() {
+			return group != null ? group.getName() : null;
 		}
 	}
 
@@ -497,11 +525,11 @@ public final class BillReportUtil {
 		int safePageSize = pageSize > 0 ? pageSize : DEFAULT_WEB_PAGE_SIZE;
 		int safePage = page > 0 ? page : 1;
 		Insurance insurance = insuranceFilter != null ? insuranceFilter.getInsurance() : null;
-		String category = insuranceFilter != null ? insuranceFilter.getCategory() : null;
+		Integer groupId = insuranceFilter != null ? insuranceFilter.getGroupId() : null;
 		Integer insuranceId = insurance != null ? insurance.getInsuranceId() : null;
 		String excludedInsuranceName = InsuranceUtil.getHiddenInsuranceName();
 
-		int totalCount = getService().countBillReportFromEtl(startDate, endDate, insuranceId, category,
+		int totalCount = getService().countBillReportFromEtl(startDate, endDate, insuranceId, groupId,
 				excludedInsuranceName);
 		if (totalCount <= 0) {
 			return new PagedDisplayRows(Collections.emptyList(), 0, safePage, safePageSize);
@@ -511,7 +539,7 @@ public final class BillReportUtil {
 			safePage = totalPages;
 		}
 		int firstResult = (safePage - 1) * safePageSize;
-		List<BillReportItem> items = getService().getBillReportFromEtl(startDate, endDate, insuranceId, category,
+		List<BillReportItem> items = getService().getBillReportFromEtl(startDate, endDate, insuranceId, groupId,
 				excludedInsuranceName, firstResult, safePageSize);
 		if (items == null || items.isEmpty()) {
 			return new PagedDisplayRows(Collections.emptyList(), totalCount, safePage, safePageSize);
@@ -623,8 +651,7 @@ public final class BillReportUtil {
 		return row;
 	}
 
-	private static Map<String, Object> toDisplayRow(Admission admission, GlobalBill globalBill,
-			Consommation consommation, PatientServiceBill item, ClinicalDiagnosis clinicalDiagnosis) {
+	private static Map<String, Object> toDisplayRow(Admission admission, GlobalBill globalBill,Consommation consommation, PatientServiceBill item, ClinicalDiagnosis clinicalDiagnosis) {
 		Map<String, Object> row = new HashMap<>();
 		InsurancePolicy policy = admission.getInsurancePolicy();
 		Patient patient = null;
@@ -698,14 +725,9 @@ public final class BillReportUtil {
 			BigDecimal quantity = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ONE;
 			productQuantity = quantity;
 			productCost = unitPrice.setScale(2, RoundingMode.HALF_UP);
-			totalInvoice = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
-
-			// Co-payment share = (100 - insuranceRate)% of total product cost
-			BigDecimal coPayPercent = BigDecimal.valueOf(100).subtract(
-					insuranceRatePercent != null ? insuranceRatePercent : BigDecimal.ZERO);
-			coPayment = totalInvoice.multiply(coPayPercent)
-					.divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-			rssbPayment = totalInvoice.subtract(coPayment).setScale(2, RoundingMode.HALF_UP);
+			totalInvoice = wholeFranc(unitPrice.multiply(quantity));
+			rssbPayment = insuranceShare(totalInvoice, insuranceRatePercent);
+			coPayment = totalInvoice.subtract(rssbPayment);
 		}
 
 		Map<String, String> transferInfo = resolveTransferInfo(admission, patient);
@@ -1352,6 +1374,27 @@ public final class BillReportUtil {
 			reportDischarge = firstNonNull(bounds.getMaxCreated(), bounds.getMinCreated());
 		} else {
 			reportDischarge = firstNonNull(realClosingDate, bounds.getMaxCreated(), bounds.getMinCreated());
+		}
+		return new ReportPeriodDates(reportAdmission, reportDischarge);
+	}
+
+	/**
+	 * Same-month-as-admission report dates, aligned with Insurance ETL
+	 * {@code COALESCE(gb.closing_date, max_created)} for the period month. Open bills never leave a
+	 * null discharge when the month has created lines — that kept Nov items out of discharge-based
+	 * Bill vs Insurance compares while Insurance still had a synthetic closing.
+	 */
+	static ReportPeriodDates resolveSameMonthReportDates(Date admissionDate, MonthCreatedBounds bounds,
+			Date realClosingDate, Date today) {
+		Date reportAdmission = admissionDate != null ? admissionDate
+				: (bounds != null ? bounds.getMinCreated() : null);
+		Date reportDischarge = firstNonNull(realClosingDate,
+				bounds != null ? bounds.getMaxCreated() : null,
+				bounds != null ? bounds.getMinCreated() : null);
+		// Past calendar months: prefer max created over a stale null; real closing still wins above.
+		if (reportAdmission != null && !sameYearMonth(reportAdmission, today != null ? today : new Date())
+				&& realClosingDate == null && bounds != null) {
+			reportDischarge = firstNonNull(bounds.getMaxCreated(), bounds.getMinCreated());
 		}
 		return new ReportPeriodDates(reportAdmission, reportDischarge);
 	}
@@ -2611,10 +2654,10 @@ public final class BillReportUtil {
 	public static List<BillReportItem> buildReportItems(Date startDate, Date endDate,
 			InsuranceFilter insuranceFilter) {
 		Insurance insurance = insuranceFilter != null ? insuranceFilter.getInsurance() : null;
-		String category = insuranceFilter != null ? insuranceFilter.getCategory() : null;
+		Integer groupId = insuranceFilter != null ? insuranceFilter.getGroupId() : null;
 		Integer insuranceId = insurance != null ? insurance.getInsuranceId() : null;
 		String excludedInsuranceName = InsuranceUtil.getHiddenInsuranceName();
-		List<BillReportItem> rows = getService().getBillReportFromEtl(startDate, endDate, insuranceId, category,
+		List<BillReportItem> rows = getService().getBillReportFromEtl(startDate, endDate, insuranceId, groupId,
 				excludedInsuranceName, null, null);
 		if (rows == null || rows.isEmpty()) {
 			return Collections.emptyList();
@@ -2725,7 +2768,6 @@ public final class BillReportUtil {
 				bounds.include(created);
 			}
 
-			BigDecimal insuranceRatePercent = resolveInsuranceRatePercent(admission, globalBill);
 			Patient patientForDx = admission.getInsurancePolicy() != null
 					? admission.getInsurancePolicy().getOwner()
 					: null;
@@ -2734,20 +2776,32 @@ public final class BillReportUtil {
 			ClinicalDiagnosis clinicalDiagnosis = new ClinicalDiagnosis(
 					diagnosis.getPrimaryDiagnosis(), confirmedByLab, diagnosis.getIcd11Code());
 			Date realDischarge = realDischargeDate(admission, globalBill);
+			Insurance insurance = resolveReportInsurance(admission, globalBill);
+			List<BillReportItem> admissionRows = new ArrayList<BillReportItem>();
+			List<BigDecimal> admissionFlatFees = new ArrayList<BigDecimal>();
 
 			for (ItemOnConsommation entry : includable) {
 				Date created = itemCreatedDate(entry.item);
+				boolean crossMonth = isCrossMonthItem(admission.getAdmissionDate(), created);
+				MonthCreatedBounds bounds = created != null ? boundsByMonth.get(yearMonthKey(created)) : null;
 				ReportPeriodDates periodDates;
-				if (isCrossMonthItem(admission.getAdmissionDate(), created)) {
-					MonthCreatedBounds bounds = created != null ? boundsByMonth.get(yearMonthKey(created)) : null;
+				if (crossMonth) {
 					periodDates = resolveCrossMonthReportDates(bounds, realDischarge, asOf);
 				} else {
-					periodDates = new ReportPeriodDates(admission.getAdmissionDate(), realDischarge);
+					// Mirror Insurance: first-month open bills use max(created) as report closing.
+					periodDates = resolveSameMonthReportDates(admission.getAdmissionDate(), bounds, realDischarge,
+							asOf);
 				}
+				Date rateAsOf = rateAsOf(crossMonth, periodDates, realDischarge, admission.getAdmissionDate(),
+						boundsByMonth, asOf);
+				InsuranceRate rate = rateOnOrBefore(insurance, rateAsOf);
 				BillReportItem row = toReportItem(sequence++, admission, globalBill, entry.consommation, entry.item,
-						insuranceRatePercent, clinicalDiagnosis, periodDates);
-				rows.add(row);
+						ratePercent(rate), clinicalDiagnosis, periodDates);
+				admissionRows.add(row);
+				admissionFlatFees.add(rate != null ? rate.getFlatFee() : null);
 			}
+			applyFlatFeeShares(admissionRows, admissionFlatFees);
+			rows.addAll(admissionRows);
 		}
 		return rows;
 	}
@@ -2888,12 +2942,9 @@ public final class BillReportUtil {
 
 		BigDecimal quantity = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ONE;
 		BigDecimal unitPrice = item.getUnitPrice() != null ? item.getUnitPrice() : BigDecimal.ZERO;
-		BigDecimal total = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
-		BigDecimal rate = insuranceRatePercent != null ? insuranceRatePercent : BigDecimal.ZERO;
-		// Co-payment share = (100 - insuranceRate)% of total product cost
-		BigDecimal coPayPercent = BigDecimal.valueOf(100).subtract(rate);
-		BigDecimal coPay = total.multiply(coPayPercent).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-		BigDecimal rssb = total.subtract(coPay).setScale(2, RoundingMode.HALF_UP);
+		BigDecimal total = wholeFranc(unitPrice.multiply(quantity));
+		BigDecimal rssb = insuranceShare(total, insuranceRatePercent);
+		BigDecimal coPay = total.subtract(rssb);
 
 		row.setProductQuantity(quantity);
 		row.setProductCost(unitPrice.setScale(2, RoundingMode.HALF_UP));
@@ -2908,24 +2959,152 @@ public final class BillReportUtil {
 		return row;
 	}
 
+	/** Nearest franc, halves away from zero. Matches MySQL ROUND(x, 0) for these positive amounts. */
+	private static BigDecimal wholeFranc(BigDecimal value) {
+		BigDecimal amount = value != null ? value : BigDecimal.ZERO;
+		return amount.setScale(0, RoundingMode.HALF_UP);
+	}
+
+	/** Insurer share of a whole-franc line. The patient share is the remainder. */
+	private static BigDecimal insuranceShare(BigDecimal wholeFrancAmount, BigDecimal insuranceRatePercent) {
+		BigDecimal amount = wholeFrancAmount != null ? wholeFrancAmount : BigDecimal.ZERO;
+		BigDecimal rate = insuranceRatePercent != null ? insuranceRatePercent : BigDecimal.ZERO;
+		return amount.multiply(rate).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
+	}
+
 	private static BigDecimal resolveInsuranceRatePercent(Admission admission, GlobalBill globalBill) {
-		Insurance insurance = resolveReportInsurance(admission, globalBill);
-		if (insurance == null) {
-			return BigDecimal.ZERO;
+		Date asOf = realDischargeDate(admission, globalBill);
+		if (asOf == null) {
+			asOf = new Date();
 		}
+		return ratePercent(rateOnOrBefore(resolveReportInsurance(admission, globalBill), asOf));
+	}
+
+	/**
+	 * Same rate the Insurance Report uses for a slice: latest {@code start_date} on or before the
+	 * closing day. A rate that starts later the same day is not yet in force, matching
+	 * {@code start_date <= DATE(closing)}.
+	 */
+	static InsuranceRate rateOnOrBefore(Insurance insurance, Date asOf) {
+		if (insurance == null || asOf == null) {
+			return null;
+		}
+		Set<InsuranceRate> rates;
 		try {
-			InsuranceRate rate = insurance.getCurrentRate();
-			if (rate == null || rate.getRate() == null) {
-				return BigDecimal.ZERO;
-			}
-			return BigDecimal.valueOf(rate.getRate().doubleValue());
+			rates = insurance.getRates();
 		}
 		catch (RuntimeException e) {
 			if (isMissingPersistentEntity(e)) {
 				log.warn("Bill Report: missing Insurance rate data (" + rootMessage(e) + ")");
-				return BigDecimal.ZERO;
+				return null;
 			}
 			throw e;
+		}
+		if (rates == null || rates.isEmpty()) {
+			return null;
+		}
+		Date day = startOfDay(asOf);
+		InsuranceRate best = null;
+		for (InsuranceRate candidate : rates) {
+			if (candidate == null || candidate.getStartDate() == null || candidate.getRate() == null) {
+				continue;
+			}
+			if (candidate.getStartDate().compareTo(day) > 0) {
+				continue;
+			}
+			if (best == null || candidate.getStartDate().after(best.getStartDate())
+					|| (candidate.getStartDate().compareTo(best.getStartDate()) == 0
+							&& rateId(candidate) > rateId(best))) {
+				best = candidate;
+			}
+		}
+		return best;
+	}
+
+	private static int rateId(InsuranceRate rate) {
+		return rate.getInsuranceRateId() != null ? rate.getInsuranceRateId().intValue() : 0;
+	}
+
+	private static BigDecimal ratePercent(InsuranceRate rate) {
+		if (rate == null || rate.getRate() == null) {
+			return BigDecimal.ZERO;
+		}
+		return BigDecimal.valueOf(rate.getRate().doubleValue());
+	}
+
+	/**
+	 * Closing date the Insurance Report uses for the rate of this slice. Same-month and current-month
+	 * slices use the real closing date, otherwise the last item created in that month.
+	 */
+	private static Date rateAsOf(boolean crossMonth, ReportPeriodDates periodDates, Date realDischarge,
+			Date admissionDate, Map<String, MonthCreatedBounds> boundsByMonth, Date asOf) {
+		Date rateDate;
+		if (crossMonth) {
+			rateDate = periodDates != null ? periodDates.getDischargeDate() : null;
+		} else {
+			rateDate = realDischarge;
+			if (rateDate == null && admissionDate != null && boundsByMonth != null) {
+				MonthCreatedBounds bounds = boundsByMonth.get(yearMonthKey(admissionDate));
+				rateDate = bounds != null ? bounds.getMaxCreated() : null;
+			}
+		}
+		return rateDate != null ? rateDate : asOf;
+	}
+
+	/**
+	 * Insurance Report charges the flat fee once per voucher month: the patient pays it and the
+	 * insurer gets the rest. Line shares are assigned in report order so their sums match that rule.
+	 */
+	static void applyFlatFeeShares(List<BillReportItem> lines, List<BigDecimal> flatFees) {
+		if (lines == null || lines.isEmpty() || flatFees == null) {
+			return;
+		}
+		Map<String, List<Integer>> groups = new LinkedHashMap<String, List<Integer>>();
+		for (int i = 0; i < lines.size(); i++) {
+			BillReportItem line = lines.get(i);
+			String key = line != null ? yearMonthKey(line.getAdmissionDate()) : null;
+			if (key == null) {
+				key = "";
+			}
+			List<Integer> indexes = groups.get(key);
+			if (indexes == null) {
+				indexes = new ArrayList<Integer>();
+				groups.put(key, indexes);
+			}
+			indexes.add(Integer.valueOf(i));
+		}
+		for (List<Integer> indexes : groups.values()) {
+			BigDecimal flat = BigDecimal.ZERO;
+			for (Integer index : indexes) {
+				if (index.intValue() >= flatFees.size()) {
+					continue;
+				}
+				BigDecimal candidate = flatFees.get(index.intValue());
+				if (candidate != null && candidate.compareTo(flat) > 0) {
+					flat = candidate;
+				}
+			}
+			if (flat.compareTo(BigDecimal.ZERO) <= 0) {
+				continue;
+			}
+			BigDecimal remaining = flat;
+			for (Integer index : indexes) {
+				BillReportItem line = lines.get(index.intValue());
+				if (line == null) {
+					continue;
+				}
+				BigDecimal lineTotal = line.getTotalInvoice() != null ? line.getTotalInvoice() : BigDecimal.ZERO;
+				BigDecimal patient = remaining.compareTo(lineTotal) <= 0 ? remaining : lineTotal;
+				if (patient.signum() < 0) {
+					patient = BigDecimal.ZERO;
+				}
+				line.setCoPayment(patient);
+				line.setRssbPayment(lineTotal.subtract(patient));
+				remaining = remaining.subtract(patient);
+				if (remaining.signum() < 0) {
+					remaining = BigDecimal.ZERO;
+				}
+			}
 		}
 	}
 

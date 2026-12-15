@@ -2,7 +2,6 @@ package org.openmrs.module.mohbilling.automation;
 
 import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
-import org.apache.http.client.ClientProtocolException;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.client.methods.HttpPost;
@@ -12,7 +11,6 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
 
 import java.io.IOException;
-import java.util.UUID;
 
 public class MTNMomoApiIntegrationRequestToPay {
 
@@ -44,7 +42,7 @@ public class MTNMomoApiIntegrationRequestToPay {
                 System.out.println(EntityUtils.toString(responseEntityForPayementStatus));*/
                 String results = EntityUtils.toString(responseEntityForPayementStatus);
                 String[] resultsStringArray = results.split(",");
-                int i = 0;
+                // int i = 0;
                 for (String st : resultsStringArray) {
 
                     int j = st.indexOf("status");
@@ -77,7 +75,7 @@ public class MTNMomoApiIntegrationRequestToPay {
 
         String access_token = "";
         String[] resultsStringArray = resultsCredential.split(",");
-        int i = 0;
+        // int i = 0;
         for (String st : resultsStringArray) {
 
             int j = st.indexOf("access_token");
@@ -152,7 +150,7 @@ public class MTNMomoApiIntegrationRequestToPay {
                 String results = EntityUtils.toString(responseEntityForBalance);
 
                 String[] resultsStringArray = results.split(",");
-                int i = 0;
+                //int i = 0;
                 for (String st : resultsStringArray) {
 
                     int j = st.indexOf("availableBalance");

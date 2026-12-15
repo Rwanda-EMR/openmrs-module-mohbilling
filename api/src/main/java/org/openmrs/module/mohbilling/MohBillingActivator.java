@@ -15,13 +15,18 @@ package org.openmrs.module.mohbilling;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import java.util.List;
+
+import org.hibernate.SessionFactory;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.BaseModuleActivator;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
+import org.openmrs.module.mohbilling.irembo.util.IremboHttpLogWriter;
 import org.openmrs.module.mohbilling.tasks.AutoPayZeroBillTask;
 import org.openmrs.module.mohbilling.tasks.BillReportEtlTask;
 import org.openmrs.module.mohbilling.tasks.CashierReportEtlTask;
 import org.openmrs.module.mohbilling.tasks.InsuranceReportEtlTask;
+import org.openmrs.module.mohbilling.tasks.IremboCheckerForwardTask;
 import org.openmrs.module.mohbilling.tasks.IremboReconciliationTask;
 import org.openmrs.module.mohbilling.tasks.RefreshApprovalRequiredProductsTask;
 import org.openmrs.module.mohbilling.tasks.RematerializeReportEtlTask;
@@ -40,6 +45,8 @@ import java.util.Date;
 public class MohBillingActivator extends BaseModuleActivator {
 
 	private static final String IREMBO_TASK_NAME = "mohbilling.irembopay.reconciliation.task";
+	private static final String IREMBO_CHECKER_TASK_NAME = "mohbilling.iremboChecker.forward.task";
+	private static final long IREMBO_CHECKER_INTERVAL_SECONDS = 300L;
 	private static final String AUTOPAY_ZERO_BILL_TASK_NAME = "mohbilling.autopay.zerobill.task";
 	private static final String APPROVAL_REQUIRED_TASK_NAME = "mohbilling.approvalRequired.refresh.task";
 	static final String APPROVAL_REQUIRED_INTERVAL_HOURS = "mohbilling.approvalRequired.refreshIntervalHours";
@@ -64,7 +71,9 @@ public class MohBillingActivator extends BaseModuleActivator {
 	 */
 	public void started() {
 
+		startIremboHttpLogWriter();
 		scheduleIremboReconciliationTask();
+		scheduleIremboCheckerForwardTask();
 		scheduleAutoPayZeroBillTask();
 		scheduleApprovalRequiredRefreshTask();
 		scheduleInsuranceReportEtlTask();
@@ -78,7 +87,9 @@ public class MohBillingActivator extends BaseModuleActivator {
 	 * @see BaseModuleActivator#stopped()
 	 */
 	public void stopped() {
+		IremboHttpLogWriter.stop();
 		shutdownIremboReconciliationTask();
+		shutdownTask(IREMBO_CHECKER_TASK_NAME);
 		shutdownAutoPayZeroBillTask();
 		shutdownTask(APPROVAL_REQUIRED_TASK_NAME);
 		shutdownInsuranceReportEtlTask();
@@ -86,6 +97,20 @@ public class MohBillingActivator extends BaseModuleActivator {
 		shutdownBillReportEtlTask();
 		shutdownRematerializeReportEtlTask();
 		log.info("MoH-Billing Module stopped");
+	}
+
+	private void startIremboHttpLogWriter() {
+		try {
+			List<SessionFactory> factories = Context.getRegisteredComponents(SessionFactory.class);
+			if (factories == null || factories.isEmpty()) {
+				log.warn("Irembo HTTP log writer was not started because no session factory is registered");
+				return;
+			}
+			IremboHttpLogWriter.start(factories.get(0));
+		}
+		catch (Exception ex) {
+			log.warn("Irembo HTTP log writer was not started", ex);
+		}
 	}
 
 	private void scheduleIremboReconciliationTask() {
@@ -134,6 +159,32 @@ public class MohBillingActivator extends BaseModuleActivator {
 		} catch (SchedulerException e) {
 			IremboPayLogUtil.logFailure(log, "RECONCILIATION",
 					"failed to schedule Irembo reconciliation task", e);
+		}
+	}
+
+	/**
+	 * Always scheduled; the task stays idle until the checker credentials and rwandaemr.hie.url are set.
+	 */
+	private void scheduleIremboCheckerForwardTask() {
+		try {
+			SchedulerService schedulerService = Context.getSchedulerService();
+			TaskDefinition task = schedulerService.getTaskByName(IREMBO_CHECKER_TASK_NAME);
+			if (task == null) {
+				task = new TaskDefinition();
+				task.setName(IREMBO_CHECKER_TASK_NAME);
+			}
+			task.setDescription("Sends Irembo Pay HTTP logs to Irembo Checker through the HIE.");
+			task.setTaskClass(IremboCheckerForwardTask.class.getName());
+			task.setStartTime(new Date(System.currentTimeMillis() + 90_000L));
+			task.setRepeatInterval(IREMBO_CHECKER_INTERVAL_SECONDS);
+			task.setStartOnStartup(true);
+			task.setStarted(true);
+			task = saveAndReloadTaskDefinition(schedulerService, task);
+			schedulerService.scheduleIfNotRunning(task);
+			log.info("Scheduled Irembo Checker log forwarding every " + IREMBO_CHECKER_INTERVAL_SECONDS + " seconds.");
+		}
+		catch (Exception e) {
+			log.error("Failed to schedule Irembo Checker log forwarding", e);
 		}
 	}
 

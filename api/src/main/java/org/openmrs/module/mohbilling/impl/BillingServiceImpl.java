@@ -13,6 +13,7 @@ import org.openmrs.api.UserService;
 import org.openmrs.api.context.Context;
 import org.openmrs.api.db.DAOException;
 import org.openmrs.module.mohbilling.businesslogic.BillPaymentUtil;
+import org.openmrs.module.mohbilling.businesslogic.IremboHttpSeries;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
 import org.openmrs.module.mohbilling.businesslogic.ConsommationUtil;
 import org.openmrs.module.mohbilling.businesslogic.HopServiceUtil;
@@ -42,6 +43,7 @@ import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -668,8 +670,32 @@ public class BillingServiceImpl implements BillingService {
      */
     @Override
     public GlobalBill saveGlobalBill(GlobalBill globalBill) {
-        // TODO Auto-generated method stub
-        return billingDAO.saveGlobalBill(globalBill);
+        GlobalBill saved = billingDAO.saveGlobalBill(globalBill);
+        org.openmrs.module.mohbilling.businesslogic.ReportEtlSync.refreshAfterGlobalBillSave(saved);
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public GlobalBill lockGlobalBillForRecovery(Integer globalBillId, String reason) {
+        if (globalBillId == null) {
+            throw new APIException("Global bill id is required");
+        }
+        if (reason == null || reason.trim().isEmpty()) {
+            throw new APIException("A recovery lock reason is required");
+        }
+        GlobalBill globalBill = GetGlobalBill(globalBillId);
+        if (globalBill == null || Boolean.TRUE.equals(globalBill.getVoided())) {
+            throw new APIException("Global bill not found: " + globalBillId);
+        }
+        if (globalBill.isRecoveryLocked()) {
+            throw new APIException("This global bill is already recovery locked");
+        }
+        globalBill.setRecoveryLocked(Boolean.TRUE);
+        globalBill.setRecoveryLockedBy(Context.getAuthenticatedUser());
+        globalBill.setRecoveryLockedDate(new Date());
+        globalBill.setRecoveryLockReason(reason.trim());
+        return saveGlobalBill(globalBill);
     }
 
     /*
@@ -717,8 +743,8 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional(readOnly = true)
     public List<Admission> getAdmissionsByAdmissionDate(Date startDate, Date endDate, Insurance insurance,
-            String insuranceCategory) {
-        return billingDAO.getAdmissionsByAdmissionDate(startDate, endDate, insurance, insuranceCategory);
+            Integer insuranceGroupId) {
+        return billingDAO.getAdmissionsByAdmissionDate(startDate, endDate, insurance, insuranceGroupId);
     }
 
     @Override
@@ -740,8 +766,8 @@ public class BillingServiceImpl implements BillingService {
      */
     @Override
     public void saveConsommation(Consommation consommation) {
-
         billingDAO.saveConsommation(consommation);
+        org.openmrs.module.mohbilling.businesslogic.ReportEtlSync.refreshAfterConsommationSave(consommation);
     }
 
     /*
@@ -790,8 +816,9 @@ public class BillingServiceImpl implements BillingService {
 
     @Override
     public PatientServiceBill saveBilledItem(PatientServiceBill psb) {
-        // TODO Auto-generated method stub
-        return billingDAO.saveBilledItem(psb);
+        PatientServiceBill saved = billingDAO.saveBilledItem(psb);
+        org.openmrs.module.mohbilling.businesslogic.ReportEtlSync.refreshAfterBilledItemSave(saved);
+        return saved;
     }
 
     @Override
@@ -1196,9 +1223,9 @@ public class BillingServiceImpl implements BillingService {
 
     @Override
     @Transactional(readOnly = true)
-    public InsuranceReport getBillItemsReportByCategory(Integer insuranceId, String insuranceCategory, Date startDate,
+    public InsuranceReport getBillItemsReportByCategory(Integer insuranceId, Integer insuranceGroupId, Date startDate,
             Date endDate) {
-        return billingDAO.getBillItemsByCategoryFromEtl(insuranceId, insuranceCategory, startDate, endDate);
+        return billingDAO.getBillItemsByCategoryFromEtl(insuranceId, insuranceGroupId, startDate, endDate);
     }
 
     @Override
@@ -1369,30 +1396,262 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional(readOnly = true)
     public List<BillReportItem> getBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId,
-            String insuranceCategory) {
-        return billingDAO.getBillReportFromEtl(startDate, endDate, insuranceId, insuranceCategory, null, null, null);
+            Integer insuranceGroupId) {
+        return billingDAO.getBillReportFromEtl(startDate, endDate, insuranceId, insuranceGroupId, null, null, null);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<BillReportItem> getBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId,
-            String insuranceCategory, String excludedInsuranceName, Integer firstResult, Integer maxResults) {
-        return billingDAO.getBillReportFromEtl(startDate, endDate, insuranceId, insuranceCategory,
+            Integer insuranceGroupId, String excludedInsuranceName, Integer firstResult, Integer maxResults) {
+        return billingDAO.getBillReportFromEtl(startDate, endDate, insuranceId, insuranceGroupId,
                 excludedInsuranceName, firstResult, maxResults);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public int countBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId, String insuranceCategory,
+    public int countBillReportFromEtl(Date startDate, Date endDate, Integer insuranceId, Integer insuranceGroupId,
             String excludedInsuranceName) {
-        return billingDAO.countBillReportFromEtl(startDate, endDate, insuranceId, insuranceCategory,
+        return billingDAO.countBillReportFromEtl(startDate, endDate, insuranceId, insuranceGroupId,
                 excludedInsuranceName);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BillReportItem getBillReportHeaderFromEtl(Integer globalBillId) {
+        return billingDAO.getBillReportHeaderFromEtl(globalBillId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<BillInsuranceReconciliationItem> getBillInsuranceReconciliation(Date startDate, Date endDate) {
         return billingDAO.getBillInsuranceReconciliation(startDate, endDate);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int countReconciliationBillSummaries(Date startDate, Date endDate, Integer insuranceId,
+            Integer insuranceGroupId) {
+        return countReconciliationBillSummaries(startDate, endDate, insuranceId, insuranceGroupId, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int countReconciliationBillSummaries(Date startDate, Date endDate, Integer insuranceId,
+            Integer insuranceGroupId, Collection<Integer> allowedInsuranceIds) {
+        return billingDAO.countReconciliationBillSummaries(startDate, endDate, insuranceId, insuranceGroupId,
+                allowedInsuranceIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReconciliationBillSummaryItem> getReconciliationBillSummaries(Date startDate, Date endDate,
+            Integer insuranceId, Integer insuranceGroupId, Integer firstResult, Integer maxResults) {
+        return getReconciliationBillSummaries(startDate, endDate, insuranceId, insuranceGroupId, firstResult,
+                maxResults, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReconciliationBillSummaryItem> getReconciliationBillSummaries(Date startDate, Date endDate,
+            Integer insuranceId, Integer insuranceGroupId, Integer firstResult, Integer maxResults,
+            Collection<Integer> allowedInsuranceIds) {
+        return billingDAO.getReconciliationBillSummaries(startDate, endDate, insuranceId, insuranceGroupId,
+                firstResult, maxResults, allowedInsuranceIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int countInsuranceReportGlobalBills(Integer insuranceId, Integer insuranceGroupId, Date startDate,
+            Date endDate) {
+        return countInsuranceReportGlobalBills(insuranceId, insuranceGroupId, startDate, endDate, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int countInsuranceReportGlobalBills(Integer insuranceId, Integer insuranceGroupId, Date startDate,
+            Date endDate, Collection<Integer> allowedInsuranceIds) {
+        return billingDAO.countInsuranceReportGlobalBills(insuranceId, insuranceGroupId, startDate, endDate,
+                allowedInsuranceIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InsuranceReport getInsuranceReportPageFromEtl(Integer insuranceId, Integer insuranceGroupId,
+            Date startDate, Date endDate, int firstGlobalBill, int maxGlobalBills) {
+        return getInsuranceReportPageFromEtl(insuranceId, insuranceGroupId, startDate, endDate, firstGlobalBill,
+                maxGlobalBills, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InsuranceReport getInsuranceReportPageFromEtl(Integer insuranceId, Integer insuranceGroupId,
+            Date startDate, Date endDate, int firstGlobalBill, int maxGlobalBills,
+            Collection<Integer> allowedInsuranceIds) {
+        return billingDAO.getInsuranceReportPageFromEtl(insuranceId, insuranceGroupId, startDate, endDate,
+                firstGlobalBill, maxGlobalBills, allowedInsuranceIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<Integer> getRecoveryLockedGlobalBillIds(Collection<Integer> globalBillIds) {
+        return billingDAO.getRecoveryLockedGlobalBillIds(globalBillIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<DashboardInsuranceTotal> getDashboardInsuranceTotals(Date startDate, Date endDate) {
+        return billingDAO.getDashboardInsuranceTotals(startDate, endDate);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit) {
+        return billingDAO.listIremboHttpLogs(from, to, limit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public IremboHttpLog getIremboHttpLog(Long id) {
+        return billingDAO.getIremboHttpLog(id);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<IremboHttpMinute> getIremboHttpMinutes(Date from, Date to) {
+        return IremboHttpSeries.fill(from, to, billingDAO.listIremboHttpMinutes(from, to));
+    }
+
+    @Override
+    public int purgeIremboHttpLogsBefore(Date cutoff, int batchSize) {
+        return billingDAO.purgeIremboHttpLogsBefore(cutoff, batchSize);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId) {
+        return billingDAO.getReconciliationBillSummaryForGlobalBill(globalBillId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId) {
+        return billingDAO.getInsuranceReportForGlobalBillFromEtl(globalBillId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<InsuranceReportGroup> getInsuranceReportGroups(boolean includeRetired) {
+        return billingDAO.getInsuranceReportGroups(includeRetired);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InsuranceReportGroup getInsuranceReportGroup(Integer groupId) {
+        return billingDAO.getInsuranceReportGroup(groupId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InsuranceReportGroup getInsuranceReportGroupByName(String name) {
+        String wanted = name == null ? "" : name.trim();
+        if (wanted.isEmpty()) {
+            return null;
+        }
+        for (InsuranceReportGroup group : billingDAO.getInsuranceReportGroups(false)) {
+            if (group.getName() != null && group.getName().trim().equalsIgnoreCase(wanted)) {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public InsuranceReportGroup saveInsuranceReportGroup(Integer groupId, String name, Integer sortWeight) {
+        Context.requirePrivilege(BillingConstants.PRIVILEGE_MANAGE_INSURANCE_GROUPS);
+        String cleanName = name == null ? "" : name.trim();
+        if (cleanName.isEmpty() || cleanName.length() > 100) {
+            throw new APIException("A group name of 1 to 100 characters is required");
+        }
+        InsuranceReportGroup sameName = getInsuranceReportGroupByName(cleanName);
+        if (sameName != null && !sameName.getId().equals(groupId)) {
+            throw new APIException("Another insurance group is already named " + cleanName);
+        }
+        int weight = sortWeight == null ? 100 : sortWeight;
+        Integer userId = Context.getAuthenticatedUser().getUserId();
+        if (groupId == null) {
+            return billingDAO.getInsuranceReportGroup(billingDAO.createInsuranceReportGroup(cleanName, weight, userId));
+        }
+        requireActiveGroup(groupId);
+        billingDAO.updateInsuranceReportGroup(groupId, cleanName, weight, userId);
+        return billingDAO.getInsuranceReportGroup(groupId);
+    }
+
+    @Override
+    public void retireInsuranceReportGroup(Integer groupId, String reason) {
+        Context.requirePrivilege(BillingConstants.PRIVILEGE_MANAGE_INSURANCE_GROUPS);
+        requireActiveGroup(groupId);
+        String cleanReason = reason == null || reason.trim().isEmpty() ? "Retired by Recovery" : reason.trim();
+        billingDAO.retireInsuranceReportGroup(groupId, Context.getAuthenticatedUser().getUserId(),
+                cleanReason.length() > 255 ? cleanReason.substring(0, 255) : cleanReason);
+    }
+
+    @Override
+    public void setInsuranceReportGroupMembers(Integer groupId, Collection<Integer> insuranceIds) {
+        Context.requirePrivilege(BillingConstants.PRIVILEGE_MANAGE_INSURANCE_GROUPS);
+        requireActiveGroup(groupId);
+        if (insuranceIds != null) {
+            for (Integer insuranceId : insuranceIds) {
+                Insurance insurance = insuranceId == null ? null : billingDAO.getInsurance(insuranceId);
+                if (insuranceId != null && (insurance == null || Boolean.TRUE.equals(insurance.isVoided()))) {
+                    throw new APIException("Insurance not found: " + insuranceId);
+                }
+            }
+        }
+        billingDAO.setInsuranceReportGroupMembers(groupId, insuranceIds, Context.getAuthenticatedUser().getUserId());
+    }
+
+    private void requireActiveGroup(Integer groupId) {
+        InsuranceReportGroup group = billingDAO.getInsuranceReportGroup(groupId);
+        if (group == null || group.isVoided()) {
+            throw new APIException("Insurance group not found: " + groupId);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<IremboHttpLog> getUnforwardedIremboHttpLogs(int limit, int maxAttempts) {
+        return billingDAO.listUnforwardedIremboHttpLogs(limit, maxAttempts);
+    }
+
+    @Override
+    public int recordIremboHttpLogForwardFailure(Collection<Long> ids) {
+        return billingDAO.recordIremboHttpLogForwardFailure(ids);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int countIremboHttpLogsOutOfAttempts(Collection<Long> ids, int maxAttempts) {
+        return billingDAO.countIremboHttpLogsOutOfAttempts(ids, maxAttempts);
+    }
+
+    @Override
+    public int markIremboHttpLogsForwarded(Collection<Long> ids, Date forwardedAt) {
+        return billingDAO.markIremboHttpLogsForwarded(ids, forwardedAt);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReconciliationBillSummaryItem> getBillReportTotalsByGlobalBillIds(List<Integer> globalBillIds,
+            Date startDate, Date endDate) {
+        return billingDAO.getBillReportTotalsByGlobalBillIds(globalBillIds, startDate, endDate);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReconciliationMismatchDiagnostic> getReconciliationMismatchDiagnostics(List<Integer> globalBillIds,
+            Date startDate, Date endDate, Date etlStartDate) {
+        return billingDAO.getReconciliationMismatchDiagnostics(globalBillIds, startDate, endDate, etlStartDate);
     }
 
     @Override
@@ -1617,6 +1876,10 @@ public class BillingServiceImpl implements BillingService {
             String phoneNumber) throws DAOException {
         patientBill = refreshPatientBill(patientBill);
         boolean invoiceCreatedInThisCall = !hasText(patientBill.getInvoiceNumber());
+        // Bug C: recompute amount from current non-voided PSB before creating/charging Irembo.
+        if (invoiceCreatedInThisCall) {
+            patientBill = refreshPatientBillAmountFromConsommation(patientBill);
+        }
 
         Boolean isProduction = ConfigUtil.getGlobalProperty(BillingConstants.BLOBAL_PROPERTY_IREMBO_ENVIRONMENT)
                 .equalsIgnoreCase("production");
@@ -2291,6 +2554,8 @@ public class BillingServiceImpl implements BillingService {
             return IremboInvoiceResult.success(patientBill.getInvoiceNumber().trim(), false,
                     patientBill.getPatientBillId());
         }
+        // Bug C: recompute amount from current non-voided PSB before creating Irembo invoice.
+        patientBill = refreshPatientBillAmountFromConsommation(patientBill);
 
         Boolean isProduction = ConfigUtil.getGlobalProperty(BillingConstants.BLOBAL_PROPERTY_IREMBO_ENVIRONMENT)
                 .equalsIgnoreCase("production");
@@ -2357,6 +2622,29 @@ public class BillingServiceImpl implements BillingService {
 
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
+    }
+
+    /**
+     * Recomputes PatientBill/InsuranceBill/ThirdParty amounts from non-voided PSB lines
+     * so Irembo never charges a stale amount after void/add (Bug C).
+     */
+    private PatientBill refreshPatientBillAmountFromConsommation(PatientBill patientBill) {
+        if (patientBill == null) {
+            return null;
+        }
+        try {
+            Consommation consommation = billingDAO.getConsommationByPatientBill(patientBill);
+            if (consommation != null && consommation.getBeneficiary() != null
+                    && consommation.getBeneficiary().getInsurancePolicy() != null) {
+                ConsommationUtil.refreshBillAmountsFromNonVoidedItems(consommation,
+                        consommation.getBeneficiary().getInsurancePolicy());
+                return refreshPatientBill(patientBill);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not refresh patient bill amount from consommation before Irembo: patientBillId="
+                    + patientBill.getPatientBillId(), e);
+        }
+        return patientBill;
     }
 
     private static double toIremboPayUnitAmount(BigDecimal amount) {
