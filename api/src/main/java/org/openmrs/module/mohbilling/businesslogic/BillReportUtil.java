@@ -96,6 +96,22 @@ public final class BillReportUtil {
 
 	private static final Log log = LogFactory.getLog(BillReportUtil.class);
 
+	private static final String SQL_LEVEL_ACCESS = "SQL Level Access";
+
+	/**
+	 * Runs one of the report's read-only lookups. Billing staff do not have SQL Level Access, so it is held
+	 * only for this query. Errors are thrown as before, for the caller to handle.
+	 */
+	private static List<List<Object>> executeReadOnlySql(String sql) {
+		Context.addProxyPrivilege(SQL_LEVEL_ACCESS);
+		try {
+			return Context.getAdministrationService().executeSQL(sql, true);
+		}
+		finally {
+			Context.removeProxyPrivilege(SQL_LEVEL_ACCESS);
+		}
+	}
+
 	private BillReportUtil() {
 	}
 
@@ -823,7 +839,7 @@ public final class BillReportUtil {
 		};
 		for (String sql : tableQueries) {
 			try {
-				List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+				List<List<Object>> rows = executeReadOnlySql(sql);
 				if (rows != null && !rows.isEmpty() && rows.get(0) != null && !rows.get(0).isEmpty()) {
 					return rows.get(0);
 				}
@@ -1166,7 +1182,7 @@ public final class BillReportUtil {
 			if (billItem != null && billItem.getOrderId() != null) {
 				String linkedSql = "SELECT fulfiller_status FROM orders WHERE order_id = " + billItem.getOrderId()
 						+ " AND COALESCE(voided, 0) = 0 LIMIT 1";
-				List<List<Object>> linkedRows = Context.getAdministrationService().executeSQL(linkedSql, true);
+				List<List<Object>> linkedRows = executeReadOnlySql(linkedSql);
 				if (linkedRows != null && !linkedRows.isEmpty() && linkedRows.get(0) != null
 						&& !linkedRows.get(0).isEmpty() && linkedRows.get(0).get(0) != null) {
 					return isCompletedOrderStatus(String.valueOf(linkedRows.get(0).get(0)));
@@ -1188,7 +1204,7 @@ public final class BillReportUtil {
 					+ " AND COALESCE(voided, 0) = 0"
 					+ dateClause
 					+ " ORDER BY COALESCE(date_activated, date_created) DESC, order_id DESC LIMIT 1";
-			List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+			List<List<Object>> rows = executeReadOnlySql(sql);
 			if (rows == null || rows.isEmpty() || rows.get(0) == null || rows.get(0).isEmpty()
 					|| rows.get(0).get(0) == null) {
 				return false;
@@ -1445,7 +1461,7 @@ public final class BillReportUtil {
 		try {
 			String obsSql = "SELECT MIN(obs_datetime) FROM obs WHERE order_id = " + orderId
 					+ " AND COALESCE(voided, 0) = 0";
-			List<List<Object>> obsRows = Context.getAdministrationService().executeSQL(obsSql, true);
+			List<List<Object>> obsRows = executeReadOnlySql(obsSql);
 			if (obsRows != null && !obsRows.isEmpty() && obsRows.get(0) != null && !obsRows.get(0).isEmpty()
 					&& obsRows.get(0).get(0) instanceof Date) {
 				return (Date) obsRows.get(0).get(0);
@@ -1497,7 +1513,7 @@ public final class BillReportUtil {
 					+ "WHERE l.order_id = " + orderId
 					+ " AND COALESCE(l.voided, 0) = 0 "
 					+ "ORDER BY l.patient_dispensing_request_line_id DESC LIMIT 1";
-			List<List<Object>> lineRows = Context.getAdministrationService().executeSQL(lineSql, true);
+			List<List<Object>> lineRows = executeReadOnlySql(lineSql);
 			if (lineRows == null || lineRows.isEmpty() || lineRows.get(0) == null) {
 				return null;
 			}
@@ -1520,7 +1536,7 @@ public final class BillReportUtil {
 						+ "ON drl.dispense_record_id = dr.dispense_record_id "
 						+ "WHERE dr.patient_dispensing_request_id = " + requestId
 						+ " AND COALESCE(dr.voided, 0) = 0" + itemFilter;
-				List<List<Object>> dispenseRows = Context.getAdministrationService().executeSQL(dispenseSql, true);
+				List<List<Object>> dispenseRows = executeReadOnlySql(dispenseSql);
 				if (dispenseRows != null && !dispenseRows.isEmpty() && dispenseRows.get(0) != null) {
 					List<Object> d = dispenseRows.get(0);
 					if (d.size() > 0 && d.get(0) instanceof Date) {
@@ -1552,7 +1568,7 @@ public final class BillReportUtil {
 		try {
 			String sql = "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '"
 					+ tableName.replace("'", "''") + "' LIMIT 1";
-			List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+			List<List<Object>> rows = executeReadOnlySql(sql);
 			return rows != null && !rows.isEmpty();
 		} catch (Exception e) {
 			return false;
@@ -1592,7 +1608,7 @@ public final class BillReportUtil {
 				String sql = "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() "
 						+ "AND table_name = '" + tableName.replace("'", "''") + "' "
 						+ "AND column_name = '" + candidate.replace("'", "''") + "' LIMIT 1";
-				List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+				List<List<Object>> rows = executeReadOnlySql(sql);
 				if (rows != null && !rows.isEmpty()) {
 					return candidate;
 				}
@@ -1618,7 +1634,7 @@ public final class BillReportUtil {
 				String sql = "SELECT 1 FROM information_schema.tables "
 						+ "WHERE table_schema = DATABASE() AND table_name = 'rpm_patient_dispensing_request_line' "
 						+ "LIMIT 1";
-				List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+				List<List<Object>> rows = executeReadOnlySql(sql);
 				boolean hasRequestLine = rows != null && !rows.isEmpty();
 				if (!hasRequestLine) {
 					rpmDispenseLinkTablesAvailable = Boolean.FALSE;
@@ -1627,7 +1643,7 @@ public final class BillReportUtil {
 				String colSql = "SELECT 1 FROM information_schema.columns "
 						+ "WHERE table_schema = DATABASE() AND table_name = 'rpm_patient_dispensing_request_line' "
 						+ "AND column_name = 'order_id' LIMIT 1";
-				List<List<Object>> colRows = Context.getAdministrationService().executeSQL(colSql, true);
+				List<List<Object>> colRows = executeReadOnlySql(colSql);
 				rpmDispenseLinkTablesAvailable = colRows != null && !colRows.isEmpty();
 			} catch (Exception e) {
 				// Leave cache unset so a transient privilege/DB error can be retried.
@@ -2409,7 +2425,7 @@ public final class BillReportUtil {
 			String escaped = facilityServiceName.trim().replace("'", "''");
 			String sql = "SELECT code FROM rpm_item WHERE LOWER(TRIM(name)) = LOWER(TRIM('" + escaped + "')) "
 					+ "AND COALESCE(voided, 0) = 0 ORDER BY item_id LIMIT 1";
-			List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+			List<List<Object>> rows = executeReadOnlySql(sql);
 			if (rows != null && !rows.isEmpty() && rows.get(0) != null && !rows.get(0).isEmpty()
 					&& rows.get(0).get(0) != null) {
 				code = StringUtils.trimToEmpty(String.valueOf(rows.get(0).get(0)));
@@ -2435,7 +2451,7 @@ public final class BillReportUtil {
 			try {
 				String sql = "SELECT 1 FROM information_schema.tables "
 						+ "WHERE table_schema = DATABASE() AND table_name = 'rpm_item' LIMIT 1";
-				List<List<Object>> rows = Context.getAdministrationService().executeSQL(sql, true);
+				List<List<Object>> rows = executeReadOnlySql(sql);
 				rpmItemTableAvailable = rows != null && !rows.isEmpty();
 			} catch (Exception e) {
 				log.debug("Bill Report rpm_item table check failed: " + e.getMessage());
