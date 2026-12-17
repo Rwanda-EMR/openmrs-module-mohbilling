@@ -1701,9 +1701,47 @@ public class BillingServiceImpl implements BillingService {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public int refreshBillReportEtlForAdmission(Integer admissionId) {
-        return billingDAO.refreshBillReportEtlForAdmission(admissionId);
+        BillingService self = Context.getService(BillingService.class);
+        List<BillReportItem> items = self.loadBillReportItemsForAdmission(admissionId);
+        return self.replaceBillReportEtlForAdmission(admissionId, items);
+    }
+
+    @Override
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public List<BillReportItem> loadBillReportItemsForAdmission(Integer admissionId) {
+        return billingDAO.loadBillReportItemsForAdmission(admissionId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int replaceBillReportEtlForAdmission(Integer admissionId, List<BillReportItem> items) {
+        return billingDAO.replaceBillReportEtlForAdmission(admissionId, items);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void enqueueReportEtlDirty(Integer admissionId, Integer globalBillId, int debounceSeconds) {
+        billingDAO.enqueueReportEtlDirty(admissionId, globalBillId, debounceSeconds);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public ReportEtlDirtyMark claimNextReportEtlDirty(int leaseSeconds) {
+        return billingDAO.claimNextReportEtlDirty(leaseSeconds);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean completeReportEtlDirty(ReportEtlDirtyMark mark) {
+        return billingDAO.completeReportEtlDirty(mark);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void postponeReportEtlDirty(ReportEtlDirtyMark mark, int backoffSeconds, String error) {
+        billingDAO.postponeReportEtlDirty(mark, backoffSeconds, error);
     }
 
     @Override

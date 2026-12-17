@@ -6,6 +6,19 @@
 <%@ include file="templates/mohBillingBillHeader.jsp"%>
 <script type="text/javascript">
 			var $j = jQuery.noConflict();
+			function lockRefundSubmit(form) {
+				if (form.getAttribute("data-submitted") === "1") {
+					return false;
+				}
+				form.setAttribute("data-submitted", "1");
+				var inputs = form.getElementsByTagName("input");
+				for (var i = 0; i < inputs.length; i++) {
+					if (inputs[i].type === "submit") {
+						inputs[i].disabled = true;
+					}
+				}
+				return true;
+			}
 		</script>
 
  <script type="text/javascript">
@@ -74,7 +87,7 @@ $j(function(){
     
 
 <div class="box">
-	<form action="paymentRefund.form?paymentId=${payment.billPaymentId}&ipCardNumber=${insurancePolicy.insuranceCardNo}&save=true" method="post" id="formSaveBillPayment">
+	<form action="paymentRefund.form?paymentId=${payment.billPaymentId}&ipCardNumber=${insurancePolicy.insuranceCardNo}&save=true" method="post" id="formSaveBillPayment" onsubmit="return lockRefundSubmit(this);">
 		<table width="99%">
 			<tr>
 				<th class="columnHeader"></th>

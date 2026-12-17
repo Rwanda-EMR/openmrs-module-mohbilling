@@ -176,7 +176,9 @@ public class ConsommationUtil {
 			if(billItems!=null){
 				if(request.getParameter("removeItem_"  + billItems[i])!=null){
 					PatientServiceBill itemToRemove = ConsommationUtil.getPatientServiceBill(Integer.valueOf(request.getParameter("removeItem_" + billItems[i])));
-					retireItem(itemToRemove);
+					// Void in memory only. The consommation is saved once after the loop so one
+					// click does not rebuild the report once per removed line.
+					markBillItemVoided(itemToRemove, false);
 					syncVoidedItemInConsommation(existingConsom, itemToRemove);
 
 					message="Item removed succefully...";
@@ -387,10 +389,10 @@ public class ConsommationUtil {
 	}
 
 	/**
-	 * Voids a bill line. By default refuses when Irembo was initiated or the bill
-	 * is paid. Refund confirmation may pass {@code allowWhenIremboOrPaid=true}.
+	 * Marks a line voided on its consommation without saving. Callers that edit several lines
+	 * save once afterwards. Refund confirmation may pass {@code allowWhenIremboOrPaid=true}.
 	 */
-	public static void retireItem(PatientServiceBill psb, boolean allowWhenIremboOrPaid){
+	public static void markBillItemVoided(PatientServiceBill psb, boolean allowWhenIremboOrPaid) {
 		Consommation consommation = psb != null ? psb.getConsommation() : null;
 		if (!allowWhenIremboOrPaid) {
 			PatientBillUtil.assertEditableForLineChanges(
@@ -402,6 +404,11 @@ public class ConsommationUtil {
 		psb.setVoidReason("removed");
 		psb.setVoidedDate(new Date());
 		syncVoidedItemInConsommation(consommation, psb);
+	}
+
+	public static void retireItem(PatientServiceBill psb, boolean allowWhenIremboOrPaid){
+		markBillItemVoided(psb, allowWhenIremboOrPaid);
+		Consommation consommation = psb != null ? psb.getConsommation() : null;
 		ConsommationUtil.saveConsommation(consommation);
 		if (consommation != null && consommation.getBeneficiary() != null
 				&& consommation.getBeneficiary().getInsurancePolicy() != null) {

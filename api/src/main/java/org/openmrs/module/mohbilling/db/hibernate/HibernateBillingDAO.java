@@ -20,7 +20,9 @@ import org.hibernate.criterion.Expression;
 import org.hibernate.criterion.Order;
 import org.hibernate.criterion.Projections;
 import org.hibernate.criterion.Restrictions;
+import org.hibernate.jdbc.Work;
 import org.hibernate.transform.Transformers;
+import org.hibernate.type.StandardBasicTypes;
 import org.openmrs.Concept;
 import org.openmrs.Patient;
 import org.openmrs.PersonAttribute;
@@ -40,6 +42,11 @@ import org.openmrs.module.mohbilling.utils.Utils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.sql.Types;
 import java.text.DateFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -2607,6 +2614,27 @@ public class HibernateBillingDAO implements BillingDAO {
 
     @Override
     public int refreshBillReportEtlForAdmission(Integer admissionId) {
+        return replaceBillReportEtlForAdmission(admissionId, loadBillReportItemsForAdmission(admissionId));
+    }
+
+    @Override
+    public List<BillReportItem> loadBillReportItemsForAdmission(Integer admissionId) {
+        if (admissionId == null) {
+            return Collections.emptyList();
+        }
+        List<Admission> admissions = getAdmissionsByAdmissionIdRange(admissionId, admissionId, null);
+        if (admissions == null || admissions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<BillReportItem> items = BillReportUtil.buildReportItemsLiveFromAdmissions(admissions);
+        if (items == null || items.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return items;
+    }
+
+    @Override
+    public int replaceBillReportEtlForAdmission(Integer admissionId, List<BillReportItem> items) {
         if (admissionId == null) {
             return 0;
         }
@@ -2614,13 +2642,99 @@ public class HibernateBillingDAO implements BillingDAO {
                 .createSQLQuery(BillReportEtlSql.deleteByAdmissionIdSql());
         deleteQuery.setInteger("admissionId", admissionId);
         deleteQuery.executeUpdate();
-
-        List<Admission> admissions = getAdmissionsByAdmissionIdRange(admissionId, admissionId, null);
-        if (admissions == null || admissions.isEmpty()) {
-            return 0;
-        }
-        List<BillReportItem> items = BillReportUtil.buildReportItemsLiveFromAdmissions(admissions);
         return insertBillReportEtlRows(items);
+    }
+
+    @Override
+    public void enqueueReportEtlDirty(Integer admissionId, Integer globalBillId, int debounceSeconds) {
+        int admission = admissionId == null || admissionId.intValue() < 0 ? 0 : admissionId.intValue();
+        int globalBill = globalBillId == null || globalBillId.intValue() < 0 ? 0 : globalBillId.intValue();
+        if (admission == 0 && globalBill == 0) {
+            return;
+        }
+        int debounce = debounceSeconds < 1 ? 15 : debounceSeconds;
+        Date queuedAt = new Date();
+        Date readyAt = new Date(queuedAt.getTime() + (debounce * 1000L));
+        Session session = sessionFactory.getCurrentSession();
+        if (admission != 0 && globalBill != 0) {
+            SQLQuery dropAdmissionOnly = session.createSQLQuery(ReportEtlDirtySql.deleteAdmissionOnlySql());
+            dropAdmissionOnly.setInteger("admissionId", admission);
+            dropAdmissionOnly.executeUpdate();
+            SQLQuery dropGlobalBillOnly = session.createSQLQuery(ReportEtlDirtySql.deleteGlobalBillOnlySql());
+            dropGlobalBillOnly.setInteger("globalBillId", globalBill);
+            dropGlobalBillOnly.executeUpdate();
+        }
+        SQLQuery upsert = session.createSQLQuery(ReportEtlDirtySql.upsertSql());
+        upsert.setInteger("admissionId", admission);
+        upsert.setInteger("globalBillId", globalBill);
+        upsert.setTimestamp("queuedAt", queuedAt);
+        upsert.setTimestamp("readyAt", readyAt);
+        upsert.setTimestamp("queuedAtUpdate", queuedAt);
+        upsert.setTimestamp("readyAtUpdate", readyAt);
+        upsert.executeUpdate();
+    }
+
+    @Override
+    public ReportEtlDirtyMark claimNextReportEtlDirty(int leaseSeconds) {
+        Session session = sessionFactory.getCurrentSession();
+        SQLQuery select = session.createSQLQuery(ReportEtlDirtySql.claimSelectSql());
+        select.addScalar("admission_id", StandardBasicTypes.INTEGER);
+        select.addScalar("global_bill_id", StandardBasicTypes.INTEGER);
+        select.addScalar("generation", StandardBasicTypes.LONG);
+        select.addScalar("attempts", StandardBasicTypes.INTEGER);
+        Object raw = select.uniqueResult();
+        if (!(raw instanceof Object[])) {
+            return null;
+        }
+        Object[] row = (Object[]) raw;
+        if (row[0] == null || row[1] == null || row[2] == null) {
+            return null;
+        }
+        int admission = ((Number) row[0]).intValue();
+        int globalBill = ((Number) row[1]).intValue();
+        long generation = ((Number) row[2]).longValue();
+        int attempts = row[3] == null ? 0 : ((Number) row[3]).intValue();
+        int lease = leaseSeconds < 30 ? 30 : leaseSeconds;
+        SQLQuery leaseUpdate = session.createSQLQuery(ReportEtlDirtySql.leaseSql());
+        leaseUpdate.setInteger("leaseSeconds", lease);
+        leaseUpdate.setInteger("admissionId", admission);
+        leaseUpdate.setInteger("globalBillId", globalBill);
+        leaseUpdate.setLong("generation", generation);
+        if (leaseUpdate.executeUpdate() != 1) {
+            return null;
+        }
+        return new ReportEtlDirtyMark(admission, globalBill, generation, attempts);
+    }
+
+    @Override
+    public boolean completeReportEtlDirty(ReportEtlDirtyMark mark) {
+        if (mark == null) {
+            return false;
+        }
+        SQLQuery delete = sessionFactory.getCurrentSession().createSQLQuery(ReportEtlDirtySql.completeSql());
+        delete.setInteger("admissionId", mark.getAdmissionId());
+        delete.setInteger("globalBillId", mark.getGlobalBillId());
+        delete.setLong("generation", mark.getGeneration());
+        return delete.executeUpdate() == 1;
+    }
+
+    @Override
+    public void postponeReportEtlDirty(ReportEtlDirtyMark mark, int backoffSeconds, String error) {
+        if (mark == null) {
+            return;
+        }
+        String safe = error == null ? "" : error.replace('\n', ' ').replace('\r', ' ');
+        if (safe.length() > 480) {
+            safe = safe.substring(0, 480);
+        }
+        int backoff = backoffSeconds < 5 ? 5 : backoffSeconds;
+        SQLQuery update = sessionFactory.getCurrentSession().createSQLQuery(ReportEtlDirtySql.postponeSql());
+        update.setInteger("backoffSeconds", backoff);
+        update.setString("lastError", safe);
+        update.setInteger("admissionId", mark.getAdmissionId());
+        update.setInteger("globalBillId", mark.getGlobalBillId());
+        update.setLong("generation", mark.getGeneration());
+        update.executeUpdate();
     }
 
     @Override
@@ -2732,87 +2846,129 @@ public class HibernateBillingDAO implements BillingDAO {
         return value != null ? Integer.valueOf(value.toString()) : null;
     }
 
-    private int insertBillReportEtlRows(List<BillReportItem> items) {
+    private static final int BILL_REPORT_ETL_INSERT_BATCH = 40;
+
+    private int insertBillReportEtlRows(final List<BillReportItem> items) {
         if (items == null || items.isEmpty()) {
             return 0;
         }
-        int loaded = 0;
+        final List<BillReportItem> valid = new ArrayList<BillReportItem>();
         for (BillReportItem item : items) {
             if (item == null || item.getPatientServiceBillId() == null || item.getAdmissionId() == null
                     || item.getAdmissionDate() == null) {
                 continue;
             }
-            SQLQuery insert = sessionFactory.getCurrentSession()
-                    .createSQLQuery(BillReportEtlSql.insertSql());
-            bindBillReportEtlInsert(insert, item);
-            insert.executeUpdate();
-            loaded++;
+            valid.add(item);
         }
-        return loaded;
+        if (valid.isEmpty()) {
+            return 0;
+        }
+        sessionFactory.getCurrentSession().doWork(new Work() {
+            @Override
+            public void execute(Connection connection) throws SQLException {
+                PreparedStatement statement = connection.prepareStatement(BillReportEtlSql.insertJdbcSql());
+                try {
+                    int pending = 0;
+                    for (BillReportItem item : valid) {
+                        bindBillReportEtlInsert(statement, item);
+                        statement.addBatch();
+                        pending++;
+                        if (pending >= BILL_REPORT_ETL_INSERT_BATCH) {
+                            statement.executeBatch();
+                            statement.clearBatch();
+                            pending = 0;
+                        }
+                    }
+                    if (pending > 0) {
+                        statement.executeBatch();
+                    }
+                } finally {
+                    statement.close();
+                }
+            }
+        });
+        return valid.size();
     }
 
-    private static void bindBillReportEtlInsert(SQLQuery query, BillReportItem item) {
-        query.setInteger("patientServiceBillId", item.getPatientServiceBillId());
-        query.setInteger("admissionId", item.getAdmissionId());
-        setNullableInteger(query, "visitId", item.getVisitId());
-        setNullableInteger(query, "globalBillId", item.getGlobalBillId());
-        setNullableInteger(query, "consommationId", item.getConsommationId());
-        query.setTimestamp("admissionDate", item.getAdmissionDate());
-        setNullableTimestamp(query, "dischargeDate", item.getDischargeDate());
-        setNullableTimestamp(query, "visitStartDate", item.getVisitStartDate());
-        setNullableTimestamp(query, "visitEndDate", item.getVisitEndDate());
-        query.setString("admissionStatus", item.getAdmissionStatus());
-        query.setString("wardType", item.getWardType());
-        setNullableInteger(query, "insuranceId", item.getInsuranceId());
-        query.setString("insuranceCategory", item.getInsuranceCategory());
-        query.setString("insuranceName", item.getInsuranceName());
-        query.setString("cardNumber", item.getCardNumber());
-        query.setString("voucherId", item.getVoucherId());
-        query.setString("patientId", item.getPatientId());
-        query.setString("patientNames", item.getPatientNames());
-        query.setString("patientNid", item.getPatientNid());
-        query.setString("householdHeadNid", item.getHouseholdHeadNid());
-        query.setString("patientPhone", item.getPatientPhoneNumber());
-        query.setString("paymentPhone", item.getPaymentPhoneNumber());
-        setNullableTimestamp(query, "patientDob", item.getPatientDob());
-        query.setString("patientGender", item.getPatientGender());
-        query.setString("socialRegistryLevel", item.getSocialRegistryLevel());
-        query.setString("providerName", item.getProviderName());
-        query.setString("providerQualification", item.getProviderQualification());
-        query.setString("providerPhone", item.getProviderPhoneNumber());
-        query.setString("providerRegistration", item.getProviderRegistrationNumber());
-        query.setString("primaryDiagnosis", item.getPrimaryWorkingDiagnosis());
-        query.setString("confirmedByLabImaging", item.getPrimaryConfirmedByLabImaging());
-        query.setString("icd11Code", item.getIcd11Code());
-        setNullableTimestamp(query, "itemDate", item.getItemDate());
-        query.setString("productName", item.getProductName());
-        query.setString("productCode", item.getProductCode());
-        query.setString("productType", item.getProductType());
-        query.setString("productCategory", item.getProductCategory());
-        query.setString("productUnit", item.getProductUnit());
-        query.setParameter("productQuantity", item.getProductQuantity());
-        query.setParameter("productCost", item.getProductCost());
-        query.setParameter("coPayment", item.getCoPayment());
-        query.setParameter("rssbPayment", item.getRssbPayment());
-        query.setParameter("totalInvoice", item.getTotalInvoice());
-        query.setString("transferAvailable", item.getTransferAvailable());
-        query.setString("transferId", item.getTransferId());
-        query.setString("transferValidity", item.getTransferValidity());
+    private static void bindBillReportEtlInsert(PreparedStatement statement, BillReportItem item) throws SQLException {
+        int i = 1;
+        setInteger(statement, i++, item.getPatientServiceBillId());
+        setInteger(statement, i++, item.getAdmissionId());
+        setInteger(statement, i++, item.getVisitId());
+        setInteger(statement, i++, item.getGlobalBillId());
+        setInteger(statement, i++, item.getConsommationId());
+        setTimestamp(statement, i++, item.getAdmissionDate());
+        setTimestamp(statement, i++, item.getDischargeDate());
+        setTimestamp(statement, i++, item.getVisitStartDate());
+        setTimestamp(statement, i++, item.getVisitEndDate());
+        setString(statement, i++, item.getAdmissionStatus());
+        setString(statement, i++, item.getWardType());
+        setInteger(statement, i++, item.getInsuranceId());
+        setString(statement, i++, item.getInsuranceCategory());
+        setString(statement, i++, item.getInsuranceName());
+        setString(statement, i++, item.getCardNumber());
+        setString(statement, i++, item.getVoucherId());
+        setString(statement, i++, item.getPatientId());
+        setString(statement, i++, item.getPatientNames());
+        setString(statement, i++, item.getPatientNid());
+        setString(statement, i++, item.getHouseholdHeadNid());
+        setString(statement, i++, item.getPatientPhoneNumber());
+        setString(statement, i++, item.getPaymentPhoneNumber());
+        setTimestamp(statement, i++, item.getPatientDob());
+        setString(statement, i++, item.getPatientGender());
+        setString(statement, i++, item.getSocialRegistryLevel());
+        setString(statement, i++, item.getProviderName());
+        setString(statement, i++, item.getProviderQualification());
+        setString(statement, i++, item.getProviderPhoneNumber());
+        setString(statement, i++, item.getProviderRegistrationNumber());
+        setString(statement, i++, item.getPrimaryWorkingDiagnosis());
+        setString(statement, i++, item.getPrimaryConfirmedByLabImaging());
+        setString(statement, i++, item.getIcd11Code());
+        setTimestamp(statement, i++, item.getItemDate());
+        setString(statement, i++, item.getProductName());
+        setString(statement, i++, item.getProductCode());
+        setString(statement, i++, item.getProductType());
+        setString(statement, i++, item.getProductCategory());
+        setString(statement, i++, item.getProductUnit());
+        setDecimal(statement, i++, item.getProductQuantity());
+        setDecimal(statement, i++, item.getProductCost());
+        setDecimal(statement, i++, item.getCoPayment());
+        setDecimal(statement, i++, item.getRssbPayment());
+        setDecimal(statement, i++, item.getTotalInvoice());
+        setString(statement, i++, item.getTransferAvailable());
+        setString(statement, i++, item.getTransferId());
+        setString(statement, i++, item.getTransferValidity());
     }
 
-    private static void setNullableInteger(SQLQuery query, String name, Integer value) {
+    private static void setInteger(PreparedStatement statement, int index, Integer value) throws SQLException {
         if (value == null) {
-            query.setParameter(name, null, org.hibernate.type.StandardBasicTypes.INTEGER);
+            statement.setNull(index, Types.INTEGER);
         } else {
-            query.setInteger(name, value);
+            statement.setInt(index, value.intValue());
         }
     }
 
-    private static void setNullableTimestamp(SQLQuery query, String name, Date value) {
+    private static void setTimestamp(PreparedStatement statement, int index, Date value) throws SQLException {
         if (value == null) {
-            query.setParameter(name, null, org.hibernate.type.StandardBasicTypes.TIMESTAMP);
+            statement.setNull(index, Types.TIMESTAMP);
         } else {
-            query.setTimestamp(name, value);
+            statement.setTimestamp(index, new Timestamp(value.getTime()));
+        }
+    }
+
+    private static void setDecimal(PreparedStatement statement, int index, BigDecimal value) throws SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.DECIMAL);
+        } else {
+            statement.setBigDecimal(index, value);
+        }
+    }
+
+    private static void setString(PreparedStatement statement, int index, String value) throws SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.VARCHAR);
+        } else {
+            statement.setString(index, value);
         }
     }
 
