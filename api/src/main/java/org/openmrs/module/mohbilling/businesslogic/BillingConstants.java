@@ -202,6 +202,24 @@ public class BillingConstants {
 	 */
 	public static final String GLOBAL_PROPERTY_ETL_REMATERIALIZE_CLEAR_AFTER_RUN =
 			"mohbilling.etl.rematerialize.clearAfterRun";
+	/**
+	 * How a bill save refreshes report ETL. {@code queue} (default) records a dirty mark and a
+	 * background task rebuilds one admission at a time. {@code inline} rebuilds on the Save
+	 * request. {@code off} skips the per-save refresh; the nightly ETL still runs.
+	 */
+	public static final String GLOBAL_PROPERTY_ETL_SYNC_MODE = "mohbilling.etl.sync.mode";
+	public static final String DEFAULT_ETL_SYNC_MODE = "queue";
+	/**
+	 * Seconds after the last save before the dirty admission is rebuilt. Collapses a multi-line
+	 * edit into one rebuild. Clamped to 5–120.
+	 */
+	public static final String GLOBAL_PROPERTY_ETL_SYNC_DEBOUNCE_SECONDS =
+			"mohbilling.etl.sync.debounceSeconds";
+	public static final String DEFAULT_ETL_SYNC_DEBOUNCE_SECONDS = "15";
+	/** How often {@code mohbilling.etl.dirty.task} looks for one ready admission. */
+	public static final String GLOBAL_PROPERTY_ETL_SYNC_INTERVAL_SECONDS =
+			"mohbilling.etl.sync.intervalSeconds";
+	public static final String DEFAULT_ETL_SYNC_INTERVAL_SECONDS = "10";
 	public static final String GLOBAL_PROPERTY_GLOBAL_BILL_PAGE_SIZE = "mohbilling.globalbill.pagesize";
 	public static final String GLOBAL_PROPERTY_PHONENUMBER_PERSONAL_ATTRIBUTE = "mohbilling.irembopay.phone_attribute";
 	public static final String GLOBAL_PROPERTY_IREMBO_AUTO_PHONE_NUMBER = "mohbilling.irembopay.auto_phone_number";

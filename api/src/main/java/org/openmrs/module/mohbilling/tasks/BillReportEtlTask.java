@@ -5,6 +5,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
+import org.openmrs.module.mohbilling.businesslogic.ReportEtlGate;
 import org.openmrs.module.mohbilling.businesslogic.InsurancePolicyUtil;
 import org.openmrs.module.mohbilling.model.Admission;
 import org.openmrs.module.mohbilling.service.BillingService;
@@ -46,7 +47,13 @@ public class BillReportEtlTask extends AbstractTask {
 		}
 
 		log.info("Bill report ETL task starting.");
+		boolean gateHeld = false;
 		try {
+			if (!ReportEtlGate.tryAcquire("bill-report-etl", ReportEtlGate.NIGHTLY_WAIT_MS)) {
+				log.warn("Skipped bill report ETL refresh because another report rebuild is running.");
+				return;
+			}
+			gateHeld = true;
 			BillingService billingService = Context.getService(BillingService.class);
 			Date startDate = resolveStartDate();
 			String startDateKey = formatStartDateKey(startDate);
@@ -97,6 +104,9 @@ public class BillReportEtlTask extends AbstractTask {
 		} catch (Exception e) {
 			log.error("Bill report ETL task failed; materialization version was not updated", e);
 		} finally {
+			if (gateHeld) {
+				ReportEtlGate.release();
+			}
 			RUNNING.set(false);
 		}
 	}

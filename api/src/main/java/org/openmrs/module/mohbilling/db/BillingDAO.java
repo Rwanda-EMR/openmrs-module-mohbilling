@@ -887,10 +887,46 @@ public interface BillingDAO {
 			Date admissionDateFrom);
 
 	/**
-	 * Rebuilds ETL rows for one admission (delete + insert). Intended to run in its own
-	 * transaction so progress is visible before the full range finishes.
+	 * Rebuilds ETL rows for one admission. Callers that need a short write lock should load items
+	 * first, then {@link #replaceBillReportEtlForAdmission(Integer, java.util.List)}.
 	 */
 	int refreshBillReportEtlForAdmission(Integer admissionId);
+
+	/**
+	 * Builds the Bill Report lines for one admission. Does not change ETL rows.
+	 */
+	java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> loadBillReportItemsForAdmission(
+			Integer admissionId);
+
+	/**
+	 * Replaces that admission's Bill Report ETL rows with {@code items} (delete, then batch insert).
+	 * An empty list deletes the admission's report rows.
+	 */
+	int replaceBillReportEtlForAdmission(Integer admissionId,
+			java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> items);
+
+	/**
+	 * Records that this admission/global bill needs a report rebuild. Null ids are stored as 0.
+	 * A repeat call for the same pair pushes {@code ready_at} out by {@code debounceSeconds}.
+	 */
+	void enqueueReportEtlDirty(Integer admissionId, Integer globalBillId, int debounceSeconds);
+
+	/**
+	 * Locks the oldest ready dirty row and leases it so another tick will not take it.
+	 * @return null when nothing is ready
+	 */
+	org.openmrs.module.mohbilling.model.ReportEtlDirtyMark claimNextReportEtlDirty(int leaseSeconds);
+
+	/**
+	 * Removes the mark only when {@code generation} is unchanged (no newer save arrived).
+	 */
+	boolean completeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark);
+
+	/**
+	 * Pushes the same generation out for a retry. A newer save (new generation) is left alone.
+	 */
+	void postponeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark, int backoffSeconds,
+			String error);
 
 	int deleteBillReportEtlBeforeAdmissionDate(Date startDate);
 

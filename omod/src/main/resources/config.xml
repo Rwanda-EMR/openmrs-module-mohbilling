@@ -599,6 +599,36 @@
     </globalProperty>
 
     <globalProperty>
+        <property>mohbilling.etl.sync.mode</property>
+        <defaultValue>queue</defaultValue>
+        <description>
+            queue (default): a bill save only marks the admission dirty, and mohbilling.etl.dirty.task
+            rebuilds Bill and Insurance report rows one admission at a time after the debounce.
+            inline: rebuild on the Save request (can freeze the server). off: no per-save refresh;
+            the nightly Bill and Insurance ETL tasks still run.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.etl.sync.debounceSeconds</property>
+        <defaultValue>15</defaultValue>
+        <description>
+            Seconds to wait after the last save of an admission before rebuilding its report rows.
+            Further saves push this out so one edit session becomes one rebuild. Values outside 5-120
+            are clamped.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.etl.sync.intervalSeconds</property>
+        <defaultValue>10</defaultValue>
+        <description>
+            How often mohbilling.etl.dirty.task wakes to rebuild one ready admission. Applied when
+            the module starts.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
         <property>mohbilling.IMAGING</property>
         <defaultValue></defaultValue>
         <description>

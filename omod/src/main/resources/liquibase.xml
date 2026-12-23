@@ -3233,4 +3233,27 @@
 				referencedTableName="users" referencedColumnNames="user_id"/>
 	</changeSet>
 
+	<changeSet id="moh_bill_etl_dirty_20261217" author="mohbilling">
+		<preConditions onFail="MARK_RAN">
+			<not><tableExists tableName="moh_bill_etl_dirty" /></not>
+		</preConditions>
+		<comment>
+			Admissions and global bills waiting for a background Bill/Insurance report rebuild.
+			A bill save upserts one row. The drain task rebuilds one row at a time.
+		</comment>
+		<sql>
+			CREATE TABLE moh_bill_etl_dirty (
+			admission_id int(11) NOT NULL DEFAULT 0,
+			global_bill_id int(11) NOT NULL DEFAULT 0,
+			queued_at datetime NOT NULL,
+			ready_at datetime NOT NULL,
+			generation bigint NOT NULL DEFAULT 1,
+			attempts int(11) NOT NULL DEFAULT 0,
+			last_error varchar(500) DEFAULT NULL,
+			PRIMARY KEY (admission_id, global_bill_id),
+			KEY moh_bill_etl_dirty_ready (ready_at)
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+		</sql>
+	</changeSet>
+
 </databaseChangeLog>

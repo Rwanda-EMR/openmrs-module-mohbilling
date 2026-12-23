@@ -955,9 +955,25 @@ public interface BillingService {
 			Date admissionDateFrom);
 
 	/**
-	 * Rebuilds ETL rows for a single admission and commits independently of the batch loop.
+	 * Rebuilds ETL rows for a single admission. The line list is built before ETL rows are
+	 * deleted, and each step commits on its own so the delete lock stays short.
 	 */
 	int refreshBillReportEtlForAdmission(Integer admissionId);
+
+	java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> loadBillReportItemsForAdmission(
+			Integer admissionId);
+
+	int replaceBillReportEtlForAdmission(Integer admissionId,
+			java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> items);
+
+	void enqueueReportEtlDirty(Integer admissionId, Integer globalBillId, int debounceSeconds);
+
+	org.openmrs.module.mohbilling.model.ReportEtlDirtyMark claimNextReportEtlDirty(int leaseSeconds);
+
+	boolean completeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark);
+
+	void postponeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark, int backoffSeconds,
+			String error);
 
 	/**
 	 * Deletes ETL rows for admissions on/after {@code refreshFrom} in its own transaction.
