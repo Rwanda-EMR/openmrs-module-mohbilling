@@ -23,7 +23,7 @@ import java.util.List;
 public class AdmissionUtil {
 
 	public static final String NO_ACTIVE_VISIT_MESSAGE =
-			"No active visit found for this patient. Please open a visit before creating an admission.";
+			"No active visit found for this patient. A bill cannot be opened until a visit is open.";
 
 	/**
 	 * Offers the BillingService to be use to talk to the DB
@@ -42,9 +42,34 @@ public class AdmissionUtil {
 	 * @return the admission saved
 	 */
 	public static Admission savePatientAdmission(Admission admission){
-		
+		if (admission != null && admission.getAdmissionId() == null) {
+			attachActiveVisitForNewAdmission(admission);
+		}
 		return getService().saveAdmission(admission);
-		
+	}
+
+	/**
+	 * A new admission, and the bill opened with it, must be linked to an active visit
+	 * for the same patient. Existing admissions are left unchanged so older bills can
+	 * still be updated.
+	 */
+	public static void attachActiveVisitForNewAdmission(Admission admission) {
+		Patient patient = patientForAdmission(admission);
+		Visit linked = admission.getVisit();
+		if (linked != null) {
+			if (!isActiveVisitForPatient(linked, patient)) {
+				throw new APIException(NO_ACTIVE_VISIT_MESSAGE);
+			}
+			return;
+		}
+		admission.setVisit(requireActiveVisit(patient));
+	}
+
+	static Patient patientForAdmission(Admission admission) {
+		if (admission == null || admission.getInsurancePolicy() == null) {
+			return null;
+		}
+		return admission.getInsurancePolicy().getOwner();
 	}
 
 	/**
@@ -87,15 +112,47 @@ public class AdmissionUtil {
 
 	/**
 	 * Resolves the OpenMRS visit to hard-link on a new admission.
-	 * Prefers the encounter's visit when present; otherwise requires an active visit.
+	 * Prefers the encounter's visit only when that visit is still active; otherwise
+	 * requires an active visit for the patient.
 	 *
-	 * @throws APIException when no visit can be resolved
+	 * @throws APIException when no active visit can be resolved
 	 */
 	public static Visit requireVisitForAdmission(Patient patient, Encounter encounter) {
-		if (encounter != null && encounter.getVisit() != null) {
+		if (encounter != null && isActiveVisitForPatient(encounter.getVisit(), patient)) {
 			return encounter.getVisit();
 		}
 		return requireActiveVisit(patient);
+	}
+
+	/**
+	 * True when the visit is open, not voided, and belongs to the patient.
+	 */
+	public static boolean isActiveVisitForPatient(Visit visit, Patient patient) {
+		if (visit == null || Boolean.TRUE.equals(visit.getVoided()) || visit.getStopDatetime() != null) {
+			return false;
+		}
+		if (patient == null || patient.getPatientId() == null || visit.getPatient() == null
+				|| visit.getPatient().getPatientId() == null) {
+			return false;
+		}
+		return patient.getPatientId().equals(visit.getPatient().getPatientId());
+	}
+
+	/**
+	 * A new global bill may be opened only when its admission is linked to an active visit.
+	 *
+	 * @throws APIException when the bill has no active visit
+	 */
+	public static void requireActiveVisitForNewBill(GlobalBill globalBill) {
+		if (globalBill == null || globalBill.getGlobalBillId() != null) {
+			return;
+		}
+		Admission admission = globalBill.getAdmission();
+		Patient patient = patientForAdmission(admission);
+		Visit visit = admission != null ? admission.getVisit() : null;
+		if (!isActiveVisitForPatient(visit, patient)) {
+			throw new APIException(NO_ACTIVE_VISIT_MESSAGE);
+		}
 	}
 
 	/**

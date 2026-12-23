@@ -642,8 +642,9 @@ public class BillingServiceImpl implements BillingService {
      */
     @Override
     public Admission saveAdmission(Admission admission) {
-
-        // TODO Auto-generated method stub
+        if (admission != null && admission.getAdmissionId() == null) {
+            org.openmrs.module.mohbilling.businesslogic.AdmissionUtil.attachActiveVisitForNewAdmission(admission);
+        }
         return billingDAO.saveAdmission(admission);
     }
 
@@ -670,6 +671,7 @@ public class BillingServiceImpl implements BillingService {
      */
     @Override
     public GlobalBill saveGlobalBill(GlobalBill globalBill) {
+        org.openmrs.module.mohbilling.businesslogic.AdmissionUtil.requireActiveVisitForNewBill(globalBill);
         GlobalBill saved = billingDAO.saveGlobalBill(globalBill);
         org.openmrs.module.mohbilling.businesslogic.ReportEtlSync.refreshAfterGlobalBillSave(saved);
         return saved;
