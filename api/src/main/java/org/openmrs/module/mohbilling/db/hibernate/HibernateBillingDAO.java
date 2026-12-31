@@ -3374,6 +3374,23 @@ public class HibernateBillingDAO implements BillingDAO {
     }
 
     @Override
+    public int applyInsurancePrices(Integer targetInsuranceId, Integer sourceInsuranceId) {
+        String sql = "UPDATE moh_bill_billable_service t1 "
+                + "INNER JOIN moh_bill_billable_service t2 "
+                + "ON t1.facility_service_price_id = t2.facility_service_price_id "
+                + "SET t1.maxima_to_pay = t2.maxima_to_pay "
+                + "WHERE t1.insurance_id = :targetId "
+                + "AND t2.insurance_id = :sourceId "
+                + "AND t1.retired = 0 "
+                + "AND t2.retired = 0";
+        return sessionFactory.getCurrentSession()
+                .createSQLQuery(sql)
+                .setInteger("targetId", targetInsuranceId)
+                .setInteger("sourceId", sourceInsuranceId)
+                .executeUpdate();
+    }
+
+    @Override
     public void updateOtherInsurances(ServiceCategory sc) {
         Session session = sessionFactory.getCurrentSession();
 

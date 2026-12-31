@@ -53,6 +53,7 @@
 				<openmrs:hasPrivilege privilege="Add New Insurance Service Category"><td class="rowValue ${(status.count%2!=0)?'even':''}">(${insurance.numberOfCategories}) &nbsp; <a href="insuranceServiceCategory.list?insuranceId=${insurance.insuranceId}">Add</a></td></openmrs:hasPrivilege>
 				<td class="rowValue ${(status.count%2!=0)?'even':''}">
 					<openmrs:hasPrivilege privilege="Add Billable Service"><a href="billableService.form?insuranceId=${insurance.insuranceId}">Add</a> /</openmrs:hasPrivilege> <openmrs:hasPrivilege privilege="View Billable Service by Insurance"><a href="billableService.list?insuranceId=${insurance.insuranceId}">View</a></openmrs:hasPrivilege>
+					<openmrs:hasPrivilege privilege="Add Billable Service"> / <a href="applyInsurancePrices.form?insuranceId=${insurance.insuranceId}">Apply prices</a></openmrs:hasPrivilege>
 				</td>
 			</tr>
 		</c:forEach>

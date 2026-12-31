@@ -710,6 +710,16 @@ public interface BillingService {
 
 	public List<Consommation> getDCPConsommations(Date startDate, Date endDate,User billCreator);
 	public void updateOtherInsurances(ServiceCategory sc);
+
+	/**
+	 * Copies maxima_to_pay from a source insurance to a target insurance for
+	 * matching, non-retired billable services.
+	 *
+	 * @param targetInsuranceId insurance that receives the prices
+	 * @param sourceInsuranceId insurance whose prices are copied
+	 * @return number of target billable services updated
+	 */
+	public int applyInsurancePrices(Integer targetInsuranceId, Integer sourceInsuranceId);
 	
 
 	/**

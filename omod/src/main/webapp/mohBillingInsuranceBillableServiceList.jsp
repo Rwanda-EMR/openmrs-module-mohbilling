@@ -3,7 +3,8 @@
 <%@ include file="templates/mohBillingLocalHeader.jsp"%>
 <h2><spring:message code="@MODULE_ID@.billable.service.by.insurance" /></h2>
 <a href="billableService.form?insuranceId=${insurance.insuranceId}"><spring:message code="@MODULE_ID@.billable.service.add" /></a>
- |    <a href="billableService.list?insuranceId=${insurance.insuranceId}">Load Acts/Phcy</a> 
+ |    <a href="billableService.list?insuranceId=${insurance.insuranceId}">Load Acts/Phcy</a>
+ |    <openmrs:hasPrivilege privilege="Add Billable Service"><a href="applyInsurancePrices.form?insuranceId=${insurance.insuranceId}">Apply prices from same category</a></openmrs:hasPrivilege> 
 
 <br/><br/>
 
