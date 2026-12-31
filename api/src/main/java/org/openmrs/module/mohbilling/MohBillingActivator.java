@@ -30,6 +30,7 @@ import org.openmrs.module.mohbilling.tasks.IremboCheckerForwardTask;
 import org.openmrs.module.mohbilling.tasks.IremboReconciliationTask;
 import org.openmrs.module.mohbilling.tasks.RefreshApprovalRequiredProductsTask;
 import org.openmrs.module.mohbilling.tasks.RematerializeReportEtlTask;
+import org.openmrs.module.mohbilling.tasks.ReportEtlDirtyDrainTask;
 import org.openmrs.module.mohbilling.irembo.util.IremboPayLogUtil;
 import org.openmrs.scheduler.SchedulerException;
 import org.openmrs.scheduler.SchedulerService;
@@ -61,6 +62,8 @@ public class MohBillingActivator extends BaseModuleActivator {
 	private static final String DEFAULT_BILL_REPORT_ETL_START_TIME = "05:00";
 	/** One-shot rematerialize by IDs; never auto-started — IT starts it from the scheduler UI. */
 	private static final String REMATERIALIZE_ETL_TASK_NAME = "mohbilling.etl.rematerialize.task";
+	private static final String ETL_DIRTY_DRAIN_TASK_NAME = "mohbilling.etl.dirty.task";
+	private static final long DEFAULT_ETL_DIRTY_DRAIN_INTERVAL_SECONDS = 10L;
 	/** 0 = OpenMRS runs once and does not reschedule (true one-shot). */
 	private static final long REMATERIALIZE_ETL_REPEAT_INTERVAL_SECONDS = 0L;
 
@@ -80,6 +83,7 @@ public class MohBillingActivator extends BaseModuleActivator {
 		scheduleCashierReportEtlTask();
 		scheduleBillReportEtlTask();
 		registerRematerializeReportEtlTask();
+		scheduleReportEtlDirtyDrainTask();
 		log.info("MoH-Billing Module started");
 	}
 
@@ -96,6 +100,7 @@ public class MohBillingActivator extends BaseModuleActivator {
 		shutdownCashierReportEtlTask();
 		shutdownBillReportEtlTask();
 		shutdownRematerializeReportEtlTask();
+		shutdownTask(ETL_DIRTY_DRAIN_TASK_NAME);
 		log.info("MoH-Billing Module stopped");
 	}
 
@@ -493,6 +498,46 @@ public class MohBillingActivator extends BaseModuleActivator {
 			log.info("Registered rematerialize ETL task (manual Start, repeatInterval=0 one-shot).");
 		} catch (Exception e) {
 			log.error("Failed to register rematerialize ETL task", e);
+		}
+	}
+
+	/**
+	 * Background drain of {@code moh_bill_etl_dirty}. One admission per tick so a bill Save
+	 * returns without rebuilding the report, and the server keeps a connection free for cashiers.
+	 */
+	private void scheduleReportEtlDirtyDrainTask() {
+		try {
+			long intervalSeconds = parsePositiveLong(Context.getAdministrationService().getGlobalProperty(
+					BillingConstants.GLOBAL_PROPERTY_ETL_SYNC_INTERVAL_SECONDS,
+					BillingConstants.DEFAULT_ETL_SYNC_INTERVAL_SECONDS),
+					DEFAULT_ETL_DIRTY_DRAIN_INTERVAL_SECONDS);
+			if (intervalSeconds < 5L) {
+				intervalSeconds = 5L;
+			}
+			SchedulerService schedulerService = Context.getSchedulerService();
+			TaskDefinition task = schedulerService.getTaskByName(ETL_DIRTY_DRAIN_TASK_NAME);
+			if (task == null) {
+				task = new TaskDefinition();
+				task.setName(ETL_DIRTY_DRAIN_TASK_NAME);
+			}
+			task.setDescription(
+					"Rebuilds one queued Bill/Insurance report admission at a time "
+							+ "(moh_bill_etl_dirty). Started with the module.");
+			task.setTaskClass(ReportEtlDirtyDrainTask.class.getName());
+			task.setStartTime(new Date(System.currentTimeMillis() + 15_000L));
+			task.setRepeatInterval(intervalSeconds);
+			task.setStartOnStartup(true);
+			task.setStarted(true);
+			task = saveAndReloadTaskDefinition(schedulerService, task);
+			try {
+				schedulerService.shutdownTask(task);
+			} catch (SchedulerException ignored) {
+				// Not running yet, or already stopped so the new interval can be scheduled.
+			}
+			schedulerService.scheduleIfNotRunning(task);
+			log.info("Scheduled report ETL dirty drain every " + intervalSeconds + " seconds.");
+		} catch (Exception e) {
+			log.error("Failed to register report ETL dirty drain task", e);
 		}
 	}
 

@@ -5,6 +5,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
+import org.openmrs.module.mohbilling.businesslogic.ReportEtlGate;
 import org.openmrs.module.mohbilling.service.BillingService;
 import org.openmrs.scheduler.tasks.AbstractTask;
 
@@ -38,7 +39,13 @@ public class InsuranceReportEtlTask extends AbstractTask {
 			return;
 		}
 
+		boolean gateHeld = false;
 		try {
+			if (!ReportEtlGate.tryAcquire("insurance-report-etl", ReportEtlGate.NIGHTLY_WAIT_MS)) {
+				log.warn("Skipped insurance report ETL refresh because another report rebuild is running.");
+				return;
+			}
+			gateHeld = true;
 			BillingService billingService = Context.getService(BillingService.class);
 			String imagingServiceIds = normalizeServiceIds(Context.getAdministrationService().getGlobalProperty(
 					BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_IMAGING_SERVICES, ""));
@@ -73,6 +80,9 @@ public class InsuranceReportEtlTask extends AbstractTask {
 		} catch (Exception e) {
 			log.error("Insurance report ETL task failed", e);
 		} finally {
+			if (gateHeld) {
+				ReportEtlGate.release();
+			}
 			RUNNING.set(false);
 		}
 	}

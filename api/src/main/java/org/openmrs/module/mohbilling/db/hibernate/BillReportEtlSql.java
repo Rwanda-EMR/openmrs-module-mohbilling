@@ -58,6 +58,29 @@ final class BillReportEtlSql {
 				+ "AND admission_date >= :startDate";
 	}
 
+	/**
+	 * Same upsert as {@link #insertSql()} with JDBC placeholders, in VALUES order, for batched inserts.
+	 */
+	static String insertJdbcSql() {
+		String sql = insertSql();
+		String[] names = {
+				":patientServiceBillId", ":admissionId", ":visitId", ":globalBillId", ":consommationId",
+				":admissionDate", ":dischargeDate", ":visitStartDate", ":visitEndDate", ":admissionStatus",
+				":wardType", ":insuranceId", ":insuranceCategory", ":insuranceName", ":cardNumber",
+				":voucherId", ":patientId", ":patientNames", ":patientNid", ":householdHeadNid",
+				":patientPhone", ":paymentPhone", ":patientDob", ":patientGender", ":socialRegistryLevel",
+				":providerName", ":providerQualification", ":providerPhone", ":providerRegistration",
+				":primaryDiagnosis", ":confirmedByLabImaging", ":icd11Code", ":itemDate", ":productName",
+				":productCode", ":productType", ":productCategory", ":productUnit", ":productQuantity",
+				":productCost", ":coPayment", ":rssbPayment", ":totalInvoice", ":transferAvailable",
+				":transferId", ":transferValidity"
+		};
+		for (String name : names) {
+			sql = sql.replace(name, "?");
+		}
+		return sql;
+	}
+
 	static String insertSql() {
 		return "INSERT INTO " + TABLE + " ("
 				+ "patient_service_bill_id, admission_id, visit_id, global_bill_id, consommation_id, "

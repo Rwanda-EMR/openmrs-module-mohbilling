@@ -42,6 +42,7 @@ public class GlobalBillUtil {
 	 * @return 
 	 */
 	public static GlobalBill saveGlobalBill(GlobalBill globalBill){
+		AdmissionUtil.requireActiveVisitForNewBill(globalBill);
 		syncAdmissionDischargeFields(globalBill);
 		return getService().saveGlobalBill(globalBill);
 	}

@@ -875,6 +875,20 @@ public interface BillingService {
 	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit);
 
 	/**
+	 * Newest Irembo HTTP calls in the window. When {@code failedOnly} is true, only calls with no
+	 * response or a status outside 200 to 299 are returned.
+	 */
+	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit, boolean failedOnly);
+
+	/**
+	 * Newest calls in the window with one status. A null {@code httpStatus} selects calls with no response.
+	 */
+	List<IremboHttpLog> listIremboHttpLogsByStatus(Date from, Date to, Integer httpStatus, int limit);
+
+	/** Call counts grouped by HTTP status for the window. A null status is no response. */
+	List<IremboHttpStatusCount> countIremboHttpStatuses(Date from, Date to);
+
+	/**
 	 * One Irembo HTTP call, including request and response bodies.
 	 */
 	IremboHttpLog getIremboHttpLog(Long id);
@@ -883,6 +897,32 @@ public interface BillingService {
 	 * Per-minute request counts and average durations, including minutes with no calls.
 	 */
 	List<IremboHttpMinute> getIremboHttpMinutes(Date from, Date to);
+
+	/**
+	 * Calls per day and HTTP status over every logged row, oldest day first. Days with no calls are not returned.
+	 */
+	List<IremboHttpStatusDay> getIremboHttpStatusDays();
+
+	/**
+	 * Admission, Bill Report voucher, and Insurance Report voucher counts for one admission date.
+	 * {@code dayStart} is inclusive and {@code dayEnd} is exclusive.
+	 */
+	BuildReportDayCounts getBuildReportDayCounts(Date dayStart, Date dayEnd);
+
+	/**
+	 * Non-voided admissions whose admission date falls in {@code [dayStart, dayEnd)}.
+	 */
+	List<BuildReportAdmission> listBuildReportAdmissions(Date dayStart, Date dayEnd);
+
+	/**
+	 * Bill Report ETL lines and Insurance Report ETL rows for one admission.
+	 */
+	BuildReportAdmissionDetail getBuildReportAdmissionDetail(Integer admissionId);
+
+	/**
+	 * Global bill id for an admission, or null when the admission has no global bill.
+	 */
+	Integer getBuildReportGlobalBillId(Integer admissionId);
 
 	/**
 	 * Deletes up to {@code batchSize} log rows older than {@code cutoff}.
@@ -955,9 +995,25 @@ public interface BillingService {
 			Date admissionDateFrom);
 
 	/**
-	 * Rebuilds ETL rows for a single admission and commits independently of the batch loop.
+	 * Rebuilds ETL rows for a single admission. The line list is built before ETL rows are
+	 * deleted, and each step commits on its own so the delete lock stays short.
 	 */
 	int refreshBillReportEtlForAdmission(Integer admissionId);
+
+	java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> loadBillReportItemsForAdmission(
+			Integer admissionId);
+
+	int replaceBillReportEtlForAdmission(Integer admissionId,
+			java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> items);
+
+	void enqueueReportEtlDirty(Integer admissionId, Integer globalBillId, int debounceSeconds);
+
+	org.openmrs.module.mohbilling.model.ReportEtlDirtyMark claimNextReportEtlDirty(int leaseSeconds);
+
+	boolean completeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark);
+
+	void postponeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark, int backoffSeconds,
+			String error);
 
 	/**
 	 * Deletes ETL rows for admissions on/after {@code refreshFrom} in its own transaction.

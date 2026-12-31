@@ -176,13 +176,26 @@
 	    }
 	}
 
+	var billingSaveInFlight = false;
 	function  savePatientBill(){
+		if (billingSaveInFlight) {
+			return;
+		}
 		if(confirm("Are you sure you want to save?")){
+			billingSaveInFlight = true;
+			var form = document.getElementById("form_save_patient_bill");
+			var buttons = form.getElementsByTagName("input");
+			for (var i = 0; i < buttons.length; i++) {
+				if (buttons[i].type === "button" && buttons[i].value === "Save") {
+					buttons[i].disabled = true;
+					buttons[i].value = "Saving...";
+				}
+			}
 			//set the number of services which has been clicked
 			$j("#numberOfServicesClicked").val(index);
 
 			//submit the patient bill form
-			document.getElementById("form_save_patient_bill").submit();
+			form.submit();
 		}
 	}
 

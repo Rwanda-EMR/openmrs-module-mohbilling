@@ -6,6 +6,7 @@ import org.apache.commons.logging.LogFactory;
 import org.openmrs.api.AdministrationService;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.mohbilling.businesslogic.BillingConstants;
+import org.openmrs.module.mohbilling.businesslogic.ReportEtlGate;
 import org.openmrs.module.mohbilling.service.BillingService;
 import org.openmrs.scheduler.TaskDefinition;
 import org.openmrs.scheduler.tasks.AbstractTask;
@@ -49,6 +50,7 @@ public class RematerializeReportEtlTask extends AbstractTask {
 			return;
 		}
 		boolean stopScheduler = true;
+		boolean gateHeld = false;
 		long startedMs = System.currentTimeMillis();
 		try {
 			AdministrationService admin = Context.getAdministrationService();
@@ -71,6 +73,12 @@ public class RematerializeReportEtlTask extends AbstractTask {
 				return;
 			}
 
+			if (!ReportEtlGate.tryAcquire("rematerialize", 30_000L)) {
+				status("SKIPPED another report ETL is running");
+				log.warn("RematerializeReportEtlTask: SKIPPED, another report rebuild holds the gate");
+				return;
+			}
+			gateHeld = true;
 			status("RUNNING admissions=" + admissionIds.size() + " globalBills=" + globalBillIds.size());
 			log.info("RematerializeReportEtlTask: RUNNING admissions=" + admissionIds.size()
 					+ " globalBills=" + globalBillIds.size());
@@ -162,6 +170,9 @@ public class RematerializeReportEtlTask extends AbstractTask {
 					+ (System.currentTimeMillis() - startedMs) + "ms", e);
 			status("FAILED " + e.getClass().getSimpleName() + ": " + e.getMessage());
 		} finally {
+			if (gateHeld) {
+				ReportEtlGate.release();
+			}
 			RUNNING.set(false);
 			if (stopScheduler) {
 				stopSelf();

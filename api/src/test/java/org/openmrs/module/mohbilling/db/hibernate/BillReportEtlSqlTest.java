@@ -6,6 +6,24 @@ import org.junit.Test;
 public class BillReportEtlSqlTest {
 
 	@Test
+	public void insertJdbcSql_shouldReplaceEveryBindWithAPlaceholder() {
+		String sql = BillReportEtlSql.insertJdbcSql();
+		Assert.assertFalse(sql.contains(":patientServiceBillId"));
+		Assert.assertFalse(sql.contains(":admissionId"));
+		Assert.assertFalse(sql.contains(":totalInvoice"));
+		Assert.assertFalse(sql.contains(":transferValidity"));
+		Assert.assertTrue(sql.contains("ON DUPLICATE KEY UPDATE"));
+		Assert.assertTrue(sql.contains("etl_loaded_at = NOW()"));
+		int placeholders = 0;
+		for (int i = 0; i < sql.length(); i++) {
+			if (sql.charAt(i) == '?') {
+				placeholders++;
+			}
+		}
+		Assert.assertEquals(46, placeholders);
+	}
+
+	@Test
 	public void insertSql_shouldUpsertOnPatientServiceBillId() {
 		String sql = BillReportEtlSql.insertSql();
 

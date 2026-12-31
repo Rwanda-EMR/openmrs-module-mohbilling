@@ -20,6 +20,8 @@ import org.openmrs.Obs;
 import org.openmrs.Order;
 import org.openmrs.OrderType;
 import org.openmrs.Patient;
+import org.openmrs.Visit;
+import org.openmrs.api.APIException;
 import org.openmrs.TestOrder;
 import org.openmrs.User;
 import org.openmrs.annotation.Handler;
@@ -172,7 +174,12 @@ public class MohBillingOrderHandler implements MohBillingHandler<Order> {
         GlobalBill globalBill = billingService.getOpenGlobalBillByInsuranceCardNo(insurancePolicy.getInsuranceCardNo());
         if (globalBill == null) {
             log.warn("No global bill found for patient {}. Creating a new global bill.", patient);
-            globalBill = createGlobalBillForPolicy(insurancePolicy);
+            try {
+                globalBill = createGlobalBillForPolicy(insurancePolicy, patient);
+            } catch (APIException e) {
+                log.warn("Bill not opened for patient {}: {}", patient, e.getMessage());
+                throw e;
+            }
             if (globalBill == null) {
                 throw new RuntimeException("Unable to create global bill for patient: " + patient);
             }
@@ -606,11 +613,13 @@ public class MohBillingOrderHandler implements MohBillingHandler<Order> {
         return ret;
     }
 
-    private GlobalBill createGlobalBillForPolicy(InsurancePolicy insurancePolicy) {
+    private GlobalBill createGlobalBillForPolicy(InsurancePolicy insurancePolicy, Patient patient) {
+        Visit visit = AdmissionUtil.requireActiveVisit(patient);
         Date now = new Date();
         Admission admission = new Admission();
         admission.setAdmissionDate(now);
         admission.setInsurancePolicy(insurancePolicy);
+        admission.setVisit(visit);
         admission.setIsAdmitted(false);
         admission.setAdmissionType(1);
         admission.setCreator(Context.getAuthenticatedUser());

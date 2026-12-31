@@ -836,9 +836,26 @@ public interface BillingDAO {
 
 	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit);
 
+	/**
+	 * Newest Irembo HTTP calls in the window. When {@code failedOnly} is true, only calls with no
+	 * response or a status outside 200 to 299 are returned.
+	 */
+	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit, boolean failedOnly);
+
+	/**
+	 * Newest calls in the window with one status. A null {@code httpStatus} selects calls with no response.
+	 */
+	List<IremboHttpLog> listIremboHttpLogsByStatus(Date from, Date to, Integer httpStatus, int limit);
+
+	/** Call counts grouped by HTTP status for the window. A null status is no response. */
+	List<IremboHttpStatusCount> countIremboHttpStatuses(Date from, Date to);
+
 	IremboHttpLog getIremboHttpLog(Long id);
 
 	List<IremboHttpMinute> listIremboHttpMinutes(Date from, Date to);
+
+	/** Calls per day and HTTP status over every logged row, oldest day first. */
+	List<IremboHttpStatusDay> listIremboHttpStatusDays();
 
 	int purgeIremboHttpLogsBefore(Date cutoff, int batchSize);
 
@@ -870,6 +887,27 @@ public interface BillingDAO {
 	int markIremboHttpLogsForwarded(Collection<Long> ids, Date forwardedAt);
 
 	/**
+	 * Admission, Bill Report voucher, and Insurance Report voucher counts for one admission date.
+	 * {@code dayStart} is inclusive and {@code dayEnd} is exclusive.
+	 */
+	BuildReportDayCounts getBuildReportDayCounts(Date dayStart, Date dayEnd);
+
+	/**
+	 * Non-voided admissions whose admission date falls in {@code [dayStart, dayEnd)}.
+	 */
+	List<BuildReportAdmission> listBuildReportAdmissions(Date dayStart, Date dayEnd);
+
+	/**
+	 * Bill Report ETL lines and Insurance Report ETL rows for one admission.
+	 */
+	BuildReportAdmissionDetail getBuildReportAdmissionDetail(Integer admissionId);
+
+	/**
+	 * Global bill id for a non-voided admission, or null when the admission has no global bill.
+	 */
+	Integer getBuildReportGlobalBillId(Integer admissionId);
+
+	/**
 	 * Bill Report ETL totals (100%, co-payment, RSSB) per global bill for the admission-date window.
 	 */
 	List<ReconciliationBillSummaryItem> getBillReportTotalsByGlobalBillIds(List<Integer> globalBillIds,
@@ -887,10 +925,46 @@ public interface BillingDAO {
 			Date admissionDateFrom);
 
 	/**
-	 * Rebuilds ETL rows for one admission (delete + insert). Intended to run in its own
-	 * transaction so progress is visible before the full range finishes.
+	 * Rebuilds ETL rows for one admission. Callers that need a short write lock should load items
+	 * first, then {@link #replaceBillReportEtlForAdmission(Integer, java.util.List)}.
 	 */
 	int refreshBillReportEtlForAdmission(Integer admissionId);
+
+	/**
+	 * Builds the Bill Report lines for one admission. Does not change ETL rows.
+	 */
+	java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> loadBillReportItemsForAdmission(
+			Integer admissionId);
+
+	/**
+	 * Replaces that admission's Bill Report ETL rows with {@code items} (delete, then batch insert).
+	 * An empty list deletes the admission's report rows.
+	 */
+	int replaceBillReportEtlForAdmission(Integer admissionId,
+			java.util.List<org.openmrs.module.mohbilling.model.BillReportItem> items);
+
+	/**
+	 * Records that this admission/global bill needs a report rebuild. Null ids are stored as 0.
+	 * A repeat call for the same pair pushes {@code ready_at} out by {@code debounceSeconds}.
+	 */
+	void enqueueReportEtlDirty(Integer admissionId, Integer globalBillId, int debounceSeconds);
+
+	/**
+	 * Locks the oldest ready dirty row and leases it so another tick will not take it.
+	 * @return null when nothing is ready
+	 */
+	org.openmrs.module.mohbilling.model.ReportEtlDirtyMark claimNextReportEtlDirty(int leaseSeconds);
+
+	/**
+	 * Removes the mark only when {@code generation} is unchanged (no newer save arrived).
+	 */
+	boolean completeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark);
+
+	/**
+	 * Pushes the same generation out for a retry. A newer save (new generation) is left alone.
+	 */
+	void postponeReportEtlDirty(org.openmrs.module.mohbilling.model.ReportEtlDirtyMark mark, int backoffSeconds,
+			String error);
 
 	int deleteBillReportEtlBeforeAdmissionDate(Date startDate);
 

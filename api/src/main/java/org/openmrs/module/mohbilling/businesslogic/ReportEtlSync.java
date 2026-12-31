@@ -1,6 +1,5 @@
 package org.openmrs.module.mohbilling.businesslogic;
 
-import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.openmrs.api.AdministrationService;
@@ -13,24 +12,27 @@ import org.openmrs.module.mohbilling.service.BillingService;
 import org.springframework.transaction.support.TransactionSynchronizationAdapter;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
  * Keeps Bill Report and Insurance Report ETL rows in sync after billing mutations.
  * <p>
- * Within a Spring transaction, refresh is queued once per admission/global bill and runs after
- * commit (so bulk line saves rematerialize once). Outside a transaction, refresh runs immediately.
- * Failures are logged and never fail the clinical/billing save.
+ * Default mode {@code queue} records one dirty mark after the bill save commits. A background
+ * task rebuilds that admission with the same report rules, so Save does not delete ETL rows.
+ * Mode {@code inline} keeps the old synchronous rebuild. Mode {@code off} skips the per-save
+ * refresh (the nightly ETL still runs).
+ * <p>
+ * Within one transaction, marks are deduped. Failures are logged and never fail the bill save.
  */
 public final class ReportEtlSync {
 
 	private static final Log log = LogFactory.getLog(ReportEtlSync.class);
 	private static final ThreadLocal<Boolean> REFRESHING = new ThreadLocal<Boolean>();
 	private static final ThreadLocal<Set<RefreshTarget>> PENDING = new ThreadLocal<Set<RefreshTarget>>();
+	private static final long MODE_CACHE_MS = 15000L;
+	private static volatile String cachedMode = null;
+	private static volatile long cachedModeAt = 0L;
 
 	private ReportEtlSync() {
 	}
@@ -63,12 +65,88 @@ public final class ReportEtlSync {
 		refreshAfterConsommationSave(item.getConsommation());
 	}
 
+	/**
+	 * Fills a missing admission or global-bill id from the other side. Zeros mean unknown.
+	 */
+	public static int[] resolveIds(BillingService billing, int admissionId, int globalBillId) {
+		Integer admission = admissionId > 0 ? Integer.valueOf(admissionId) : null;
+		Integer globalBill = globalBillId > 0 ? Integer.valueOf(globalBillId) : null;
+		try {
+			if (admission == null && globalBill != null && billing != null) {
+				GlobalBill gb = billing.GetGlobalBill(globalBill);
+				if (gb != null && gb.getAdmission() != null && gb.getAdmission().getAdmissionId() != null) {
+					admission = gb.getAdmission().getAdmissionId();
+				}
+			}
+			if (globalBill == null && admission != null && billing != null) {
+				Admission loaded = billing.getPatientAdmission(admission);
+				GlobalBill gb = loaded != null ? billing.getGlobalBillByAdmission(loaded) : null;
+				if (gb != null && gb.getGlobalBillId() != null) {
+					globalBill = gb.getGlobalBillId();
+				}
+			}
+		} catch (Exception e) {
+			log.warn("ReportEtlSync: could not resolve admission/global bill ids: " + e.getMessage());
+		}
+		return new int[] { admission == null ? 0 : admission.intValue(),
+				globalBill == null ? 0 : globalBill.intValue() };
+	}
+
+	/**
+	 * @return {@code queue}, {@code inline}, or {@code off}
+	 */
+	public static String normalizeSyncMode(String raw) {
+		if (raw == null) {
+			return "queue";
+		}
+		String mode = raw.trim().toLowerCase();
+		if ("inline".equals(mode) || "off".equals(mode) || "queue".equals(mode)) {
+			return mode;
+		}
+		return "queue";
+	}
+
+	/**
+	 * Seconds to wait after the last save before a rebuild. Clamped so a burst of edits
+	 * collapses into one rebuild without leaving reports stale for long.
+	 */
+	public static int clampDebounceSeconds(String raw) {
+		int value = 15;
+		if (raw != null && raw.trim().length() > 0) {
+			try {
+				value = Integer.parseInt(raw.trim());
+			} catch (NumberFormatException ignored) {
+				value = 15;
+			}
+		}
+		if (value < 5) {
+			return 5;
+		}
+		if (value > 120) {
+			return 120;
+		}
+		return value;
+	}
+
+	/** Delay before retrying a failed rebuild. Grows with attempts and caps at 10 minutes. */
+	public static int failureBackoffSeconds(int attempts) {
+		int n = attempts < 1 ? 1 : attempts;
+		long seconds = 15L * n;
+		if (seconds > 600L) {
+			return 600;
+		}
+		return (int) seconds;
+	}
+
 	static void queue(Integer admissionId, Integer globalBillId) {
 		if (admissionId == null && globalBillId == null) {
 			return;
 		}
+		if ("off".equals(currentMode())) {
+			return;
+		}
 		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-			refresh(admissionId, globalBillId);
+			dispatch(admissionId, globalBillId);
 			return;
 		}
 		Set<RefreshTarget> pending = PENDING.get();
@@ -84,7 +162,7 @@ public final class ReportEtlSync {
 						return;
 					}
 					for (RefreshTarget target : targets) {
-						refresh(target.admissionId, target.globalBillId);
+						dispatch(target.admissionId, target.globalBillId);
 					}
 				}
 
@@ -99,6 +177,33 @@ public final class ReportEtlSync {
 		pending.add(new RefreshTarget(admissionId, globalBillId));
 	}
 
+	private static void dispatch(Integer admissionId, Integer globalBillId) {
+		String mode = currentMode();
+		if ("off".equals(mode)) {
+			return;
+		}
+		if ("inline".equals(mode)) {
+			refresh(admissionId, globalBillId);
+			return;
+		}
+		enqueue(admissionId, globalBillId);
+	}
+
+	private static void enqueue(Integer admissionId, Integer globalBillId) {
+		try {
+			AdministrationService admin = Context.getAdministrationService();
+			int debounce = clampDebounceSeconds(admin.getGlobalProperty(
+					BillingConstants.GLOBAL_PROPERTY_ETL_SYNC_DEBOUNCE_SECONDS,
+					BillingConstants.DEFAULT_ETL_SYNC_DEBOUNCE_SECONDS));
+			Context.getService(BillingService.class).enqueueReportEtlDirty(admissionId, globalBillId, debounce);
+			log.debug("ReportEtlSync: queued ETL refresh admissionId=" + admissionId
+					+ " globalBillId=" + globalBillId + " debounceSeconds=" + debounce);
+		} catch (Exception e) {
+			log.warn("ReportEtlSync: could not queue ETL refresh admissionId=" + admissionId
+					+ " globalBillId=" + globalBillId + ": " + e.getMessage(), e);
+		}
+	}
+
 	public static void refresh(Integer admissionId, Integer globalBillId) {
 		if (admissionId == null && globalBillId == null) {
 			return;
@@ -109,58 +214,27 @@ public final class ReportEtlSync {
 		REFRESHING.set(Boolean.TRUE);
 		try {
 			BillingService billing = Context.getService(BillingService.class);
-			AdministrationService admin = Context.getAdministrationService();
-
-			if (admissionId == null && globalBillId != null) {
-				GlobalBill gb = billing.GetGlobalBill(globalBillId);
-				if (gb != null && gb.getAdmission() != null) {
-					admissionId = gb.getAdmission().getAdmissionId();
-				}
-			}
-			if (globalBillId == null && admissionId != null) {
-				Admission admission = billing.getPatientAdmission(admissionId);
-				GlobalBill gb = admission != null ? billing.getGlobalBillByAdmission(admission) : null;
-				if (gb != null) {
-					globalBillId = gb.getGlobalBillId();
-				}
-			}
-
-			if (admissionId != null) {
+			int[] ids = resolveIds(billing, admissionId == null ? 0 : admissionId.intValue(),
+					globalBillId == null ? 0 : globalBillId.intValue());
+			if (ids[0] > 0) {
 				try {
-					int n = billing.refreshBillReportEtlForAdmission(admissionId);
-					log.debug("ReportEtlSync: Bill ETL refreshed admissionId=" + admissionId + " rows=" + n);
+					int n = billing.refreshBillReportEtlForAdmission(ids[0]);
+					log.debug("ReportEtlSync: Bill ETL refreshed admissionId=" + ids[0] + " rows=" + n);
 				} catch (Exception e) {
-					log.warn("ReportEtlSync: Bill ETL refresh failed admissionId=" + admissionId + ": "
+					log.warn("ReportEtlSync: Bill ETL refresh failed admissionId=" + ids[0] + ": "
 							+ e.getMessage(), e);
 				}
 			}
-			if (globalBillId != null) {
+			if (ids[1] > 0) {
 				try {
-					String imaging = normalizeServiceIds(admin.getGlobalProperty(
-							BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_IMAGING_SERVICES, "7,23"));
-					String procedures = normalizeServiceIds(admin.getGlobalProperty(
-							BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_PROCEDURE_SERVICES,
-							"8,9,11,12,13,16,18,21"));
-					String cfg = admin.getGlobalProperty(
-							BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_ETL_LOADED_SERVICE_CONFIGURATION, "");
-					if (StringUtils.isNotBlank(cfg)) {
-						String fromCfgImaging = tokenValue(cfg, "IMAGING=");
-						String fromCfgProcedures = tokenValue(cfg, "PROCEDURES=");
-						if (StringUtils.isNotBlank(fromCfgImaging)) {
-							imaging = fromCfgImaging;
-						}
-						if (StringUtils.isNotBlank(fromCfgProcedures)) {
-							procedures = fromCfgProcedures;
-						}
-					}
-					Date etlStart = parseStartDate(admin.getGlobalProperty(
-							BillingConstants.GLOBAL_PROPERTY_INSURANCE_REPORT_ETL_START_DATE,
-							BillingConstants.DEFAULT_INSURANCE_REPORT_ETL_START_DATE));
-					int n = billing.refreshInsuranceReportEtlForGlobalBill(globalBillId, imaging, procedures,
-							etlStart);
-					log.debug("ReportEtlSync: Insurance ETL refreshed globalBillId=" + globalBillId + " rows=" + n);
+					InsuranceReportEtlSettings settings = InsuranceReportEtlSettings.load(
+							Context.getAdministrationService());
+					int n = billing.refreshInsuranceReportEtlForGlobalBill(ids[1],
+							settings.getImagingServiceIds(), settings.getProcedureServiceIds(),
+							settings.getEtlStartDate());
+					log.debug("ReportEtlSync: Insurance ETL refreshed globalBillId=" + ids[1] + " rows=" + n);
 				} catch (Exception e) {
-					log.warn("ReportEtlSync: Insurance ETL refresh failed globalBillId=" + globalBillId + ": "
+					log.warn("ReportEtlSync: Insurance ETL refresh failed globalBillId=" + ids[1] + ": "
 							+ e.getMessage(), e);
 				}
 			}
@@ -171,40 +245,27 @@ public final class ReportEtlSync {
 		}
 	}
 
-	private static String normalizeServiceIds(String raw) {
-		if (StringUtils.isBlank(raw)) {
-			return "";
+	private static String currentMode() {
+		long now = System.currentTimeMillis();
+		String cached = cachedMode;
+		if (cached != null && now - cachedModeAt < MODE_CACHE_MS) {
+			return cached;
 		}
-		return raw.replace(" ", "");
-	}
-
-	private static String tokenValue(String cfg, String token) {
-		int idx = cfg.indexOf(token);
-		if (idx < 0) {
-			return null;
-		}
-		int start = idx + token.length();
-		int end = cfg.indexOf(';', start);
-		if (end < 0) {
-			end = cfg.length();
-		}
-		return StringUtils.trimToNull(cfg.substring(start, end));
-	}
-
-	private static Date parseStartDate(String raw) {
-		if (StringUtils.isBlank(raw)) {
-			raw = BillingConstants.DEFAULT_INSURANCE_REPORT_ETL_START_DATE;
-		}
+		String mode = "queue";
 		try {
-			return new SimpleDateFormat("yyyy-MM-dd").parse(raw.trim());
-		} catch (ParseException e) {
-			try {
-				return new SimpleDateFormat("yyyy-MM-dd").parse(
-						BillingConstants.DEFAULT_INSURANCE_REPORT_ETL_START_DATE);
-			} catch (ParseException ignored) {
-				return new Date(0L);
-			}
+			mode = normalizeSyncMode(Context.getAdministrationService().getGlobalProperty(
+					BillingConstants.GLOBAL_PROPERTY_ETL_SYNC_MODE, BillingConstants.DEFAULT_ETL_SYNC_MODE));
+		} catch (Exception e) {
+			log.debug("ReportEtlSync: using queue mode (" + e.getMessage() + ")");
 		}
+		cachedMode = mode;
+		cachedModeAt = now;
+		return mode;
+	}
+
+	static void clearModeCacheForTests() {
+		cachedMode = null;
+		cachedModeAt = 0L;
 	}
 
 	private static final class RefreshTarget {
