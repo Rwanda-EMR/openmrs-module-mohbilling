@@ -1184,6 +1184,11 @@ public class BillingServiceImpl implements BillingService {
 
     }
 
+    @Override
+    public int applyInsurancePrices(Integer targetInsuranceId, Integer sourceInsuranceId) {
+        return billingDAO.applyInsurancePrices(targetInsuranceId, sourceInsuranceId);
+    }
+
     /*
      * (non-Javadoc)
      *

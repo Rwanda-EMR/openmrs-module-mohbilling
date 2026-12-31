@@ -41,6 +41,7 @@
 				<prop key="module/@MODULE_ID@/facilityServiceByInsuranceCompany.list">mohBillingFacilityServiceByInsuranceCompanyListController</prop>
 				<prop key="module/@MODULE_ID@/billableService.form">mohBillingBillableServiceFormController</prop>
 				<prop key="module/@MODULE_ID@/billableService.list">mohBillingBillableServiceListController</prop>
+				<prop key="module/@MODULE_ID@/applyInsurancePrices.form">mohBillingApplyInsurancePricesController</prop>
 				<prop key="module/@MODULE_ID@/billableServiceByServiceCategory.list">mohBillingBillableServiceByServiceCategoryListController</prop>
 				<prop key="module/@MODULE_ID@/billing.form">mohBillingBillingFormController</prop>
 				<prop key="module/@MODULE_ID@/patientSearchBill.form">mohBillingBillingPatientSearchFormController</prop>
@@ -143,6 +144,11 @@
 	<bean id="mohBillingBillableServiceListController" class="org.openmrs.module.mohbilling.web.controller.MohBillingBillableServiceListController">
 		<property name="supportedMethods" value="GET,POST,PUT,DELETE" />
 		<property name="viewName"><value>/module/@MODULE_ID@/mohBillingInsuranceBillableServiceList</value></property>
+	</bean>
+
+	<bean id="mohBillingApplyInsurancePricesController" class="org.openmrs.module.mohbilling.web.controller.MohBillingApplyInsurancePricesController">
+		<property name="supportedMethods" value="GET,POST,PUT,DELETE" />
+		<property name="viewName"><value>/module/@MODULE_ID@/mohBillingApplyInsurancePrices</value></property>
 	</bean>
 
 	<bean id="mohBillingBillableServiceByServiceCategoryListController" class="org.openmrs.module.mohbilling.web.controller.MohBillingBillableServiceByServiceCategoryListController">
