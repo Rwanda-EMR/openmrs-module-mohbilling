@@ -1514,6 +1514,24 @@ public class BillingServiceImpl implements BillingService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit, boolean failedOnly) {
+        return billingDAO.listIremboHttpLogs(from, to, limit, failedOnly);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<IremboHttpLog> listIremboHttpLogsByStatus(Date from, Date to, Integer httpStatus, int limit) {
+        return billingDAO.listIremboHttpLogsByStatus(from, to, httpStatus, limit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<IremboHttpStatusCount> countIremboHttpStatuses(Date from, Date to) {
+        return billingDAO.countIremboHttpStatuses(from, to);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public IremboHttpLog getIremboHttpLog(Long id) {
         return billingDAO.getIremboHttpLog(id);
     }
@@ -1522,6 +1540,36 @@ public class BillingServiceImpl implements BillingService {
     @Transactional(readOnly = true)
     public List<IremboHttpMinute> getIremboHttpMinutes(Date from, Date to) {
         return IremboHttpSeries.fill(from, to, billingDAO.listIremboHttpMinutes(from, to));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<IremboHttpStatusDay> getIremboHttpStatusDays() {
+        return billingDAO.listIremboHttpStatusDays();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BuildReportDayCounts getBuildReportDayCounts(Date dayStart, Date dayEnd) {
+        return billingDAO.getBuildReportDayCounts(dayStart, dayEnd);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<BuildReportAdmission> listBuildReportAdmissions(Date dayStart, Date dayEnd) {
+        return billingDAO.listBuildReportAdmissions(dayStart, dayEnd);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BuildReportAdmissionDetail getBuildReportAdmissionDetail(Integer admissionId) {
+        return billingDAO.getBuildReportAdmissionDetail(admissionId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Integer getBuildReportGlobalBillId(Integer admissionId) {
+        return billingDAO.getBuildReportGlobalBillId(admissionId);
     }
 
     @Override

@@ -836,9 +836,26 @@ public interface BillingDAO {
 
 	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit);
 
+	/**
+	 * Newest Irembo HTTP calls in the window. When {@code failedOnly} is true, only calls with no
+	 * response or a status outside 200 to 299 are returned.
+	 */
+	List<IremboHttpLog> listIremboHttpLogs(Date from, Date to, int limit, boolean failedOnly);
+
+	/**
+	 * Newest calls in the window with one status. A null {@code httpStatus} selects calls with no response.
+	 */
+	List<IremboHttpLog> listIremboHttpLogsByStatus(Date from, Date to, Integer httpStatus, int limit);
+
+	/** Call counts grouped by HTTP status for the window. A null status is no response. */
+	List<IremboHttpStatusCount> countIremboHttpStatuses(Date from, Date to);
+
 	IremboHttpLog getIremboHttpLog(Long id);
 
 	List<IremboHttpMinute> listIremboHttpMinutes(Date from, Date to);
+
+	/** Calls per day and HTTP status over every logged row, oldest day first. */
+	List<IremboHttpStatusDay> listIremboHttpStatusDays();
 
 	int purgeIremboHttpLogsBefore(Date cutoff, int batchSize);
 
@@ -868,6 +885,27 @@ public interface BillingDAO {
 	int countIremboHttpLogsOutOfAttempts(Collection<Long> ids, int maxAttempts);
 
 	int markIremboHttpLogsForwarded(Collection<Long> ids, Date forwardedAt);
+
+	/**
+	 * Admission, Bill Report voucher, and Insurance Report voucher counts for one admission date.
+	 * {@code dayStart} is inclusive and {@code dayEnd} is exclusive.
+	 */
+	BuildReportDayCounts getBuildReportDayCounts(Date dayStart, Date dayEnd);
+
+	/**
+	 * Non-voided admissions whose admission date falls in {@code [dayStart, dayEnd)}.
+	 */
+	List<BuildReportAdmission> listBuildReportAdmissions(Date dayStart, Date dayEnd);
+
+	/**
+	 * Bill Report ETL lines and Insurance Report ETL rows for one admission.
+	 */
+	BuildReportAdmissionDetail getBuildReportAdmissionDetail(Integer admissionId);
+
+	/**
+	 * Global bill id for a non-voided admission, or null when the admission has no global bill.
+	 */
+	Integer getBuildReportGlobalBillId(Integer admissionId);
 
 	/**
 	 * Bill Report ETL totals (100%, co-payment, RSSB) per global bill for the admission-date window.
