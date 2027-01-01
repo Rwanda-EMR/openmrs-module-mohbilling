@@ -2,6 +2,7 @@ package org.openmrs.module.mohbilling.db.hibernate;
 
 /**
  * Native SQL for voucher-level Bill Report vs Insurance Report comparison used by reconciliation.
+ * Amounts follow the same item-created month as the Bill and Insurance reports.
  */
 final class ReconciliationBillSummarySql {
 
@@ -25,17 +26,27 @@ final class ReconciliationBillSummarySql {
 	}
 
 	static String pageSql(boolean filterInsuranceId, boolean filterGroup, boolean filterAllowedIds) {
-		return pageSql(billWhereSql(filterInsuranceId, filterGroup, filterAllowedIds));
+		return pageSql(billWhereSql(filterInsuranceId, filterGroup, filterAllowedIds), true);
 	}
 
 	/** One voucher's summary row over every month, for the Recovery voucher search ({@code :globalBillId}). */
 	static String globalBillSql() {
-		return pageSql("WHERE global_bill_id = :globalBillId ");
+		return pageSql("WHERE global_bill_id = :globalBillId ", false);
 	}
 
-	private static String pageSql(String billWhere) {
+	/**
+	 * One voucher's header from any month, with amounts limited to the selected item-created month
+	 * ({@code :globalBillId}, {@code :startDate}, {@code :endDate}).
+	 */
+	static String globalBillSqlInPeriod() {
+		return pageSql("WHERE global_bill_id = :globalBillId ", true);
+	}
+
+	private static String pageSql(String billWhere, boolean filterPeriod) {
 		String windowIds = "SELECT DISTINCT global_bill_id FROM " + BILL_ETL + " " + billWhere
 				+ "AND global_bill_id IS NOT NULL";
+		String billPeriod = filterPeriod ? "AND " + billItemMonthPredicate("") : "";
+		String insurancePeriod = filterPeriod ? "AND " + insurancePeriodMonthPredicate("") : "";
 		return "SELECT bill.global_bill_id AS global_bill_id, "
 				+ "COALESCE(gb.admission_id, bill.admission_id) AS admission_id, "
 				+ "bill.voucher_id AS voucher_id, "
@@ -76,6 +87,7 @@ final class ReconciliationBillSummarySql {
 				+ "SUM(COALESCE(rssb_payment, 0)) AS bill_rssb "
 				+ "FROM " + BILL_ETL + " "
 				+ "WHERE global_bill_id IN (" + windowIds + ") "
+				+ billPeriod
 				+ "GROUP BY global_bill_id"
 				+ ") full_bill ON full_bill.global_bill_id = bill.global_bill_id "
 				+ "LEFT JOIN ("
@@ -85,6 +97,7 @@ final class ReconciliationBillSummarySql {
 				+ "SUM(COALESCE(total_insurance, 0)) AS insurance_total_insurance "
 				+ "FROM " + INSURANCE_ETL + " "
 				+ "WHERE global_bill_id IN (" + windowIds + ") "
+				+ insurancePeriod
 				+ "GROUP BY global_bill_id"
 				+ ") ins ON ins.global_bill_id = bill.global_bill_id "
 				+ "LEFT JOIN moh_bill_global_bill gb ON gb.global_bill_id = bill.global_bill_id "
@@ -95,9 +108,7 @@ final class ReconciliationBillSummarySql {
 		return "SELECT insurance_id AS insurance_id, MAX(insurance_name) AS insurance_name, "
 				+ "SUM(COALESCE(total_invoice, 0)) AS total_amount "
 				+ "FROM " + BILL_ETL + " "
-				+ "WHERE item_date IS NOT NULL "
-				+ "AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) "
-				+ "AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) "
+				+ "WHERE " + billItemMonthPredicate("")
 				+ "GROUP BY insurance_id";
 	}
 
@@ -105,8 +116,7 @@ final class ReconciliationBillSummarySql {
 		return "SELECT insurance_id AS insurance_id, MAX(insurance_name) AS insurance_name, "
 				+ "SUM(COALESCE(total_100, 0)) AS total_amount "
 				+ "FROM " + INSURANCE_ETL + " "
-				+ "WHERE report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) "
-				+ "AND report_period_month <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) "
+				+ "WHERE " + insurancePeriodMonthPredicate("")
 				+ "GROUP BY insurance_id";
 	}
 
@@ -115,7 +125,7 @@ final class ReconciliationBillSummarySql {
 				+ "WHERE global_bill_id IN (:globalBillIds) AND COALESCE(recovery_locked, 0) <> 0";
 	}
 
-	/** Every bill-report line of these vouchers, including months outside the selected window. */
+	/** Bill-report lines of these vouchers whose item month is inside the selected window. */
 	static String billTotalsByGlobalBillIdsSql() {
 		return "SELECT global_bill_id AS global_bill_id, "
 				+ "SUM(COALESCE(total_invoice, 0)) AS bill_total_100, "
@@ -123,10 +133,11 @@ final class ReconciliationBillSummarySql {
 				+ "SUM(COALESCE(rssb_payment, 0)) AS bill_rssb "
 				+ "FROM " + BILL_ETL + " "
 				+ "WHERE global_bill_id IN (:globalBillIds) "
+				+ "AND " + billItemMonthPredicate("")
 				+ "GROUP BY global_bill_id";
 	}
 
-	/** Every insurance-report month of these vouchers, including months outside the selected window. */
+	/** Insurance-report months of these vouchers that fall inside the selected window. */
 	static String insuranceTotalsByGlobalBillIdsSql() {
 		return "SELECT global_bill_id AS global_bill_id, "
 				+ "SUM(COALESCE(total_100, 0)) AS insurance_total_100, "
@@ -134,33 +145,38 @@ final class ReconciliationBillSummarySql {
 				+ "SUM(COALESCE(total_insurance, 0)) AS insurance_total_insurance "
 				+ "FROM " + INSURANCE_ETL + " "
 				+ "WHERE global_bill_id IN (:globalBillIds) "
+				+ "AND " + insurancePeriodMonthPredicate("")
 				+ "GROUP BY global_bill_id";
 	}
 
 	/**
 	 * Per-global-bill facts explaining Bill vs Insurance ETL differences. Source line rules mirror
-	 * both ETLs: non-voided, non-DCP ({@code item_type <> 2}) lines with a {@code created_date}.
+	 * both ETLs: non-voided, non-DCP ({@code item_type <> 2}) lines with a {@code created_date}
+	 * whose month is inside the selected window.
 	 */
 	static String mismatchDiagnosticsSql() {
 		String sourceLines = "FROM moh_bill_consommation c "
 				+ "JOIN moh_bill_patient_service_bill psb ON psb.consommation_id = c.consommation_id "
 				+ "WHERE c.global_bill_id = gb.global_bill_id AND COALESCE(c.voided, 0) = 0 "
 				+ "AND COALESCE(psb.voided, 0) = 0 AND COALESCE(psb.item_type, 1) <> 2 "
-				+ "AND psb.created_date IS NOT NULL ";
+				+ "AND psb.created_date IS NOT NULL "
+				+ "AND " + createdDateMonthPredicate("psb.created_date");
 		String lineAmount = "ROUND(COALESCE(psb.quantity, 1) * COALESCE(psb.unit_price, 0), 0)";
+		String insuranceInWindow = "ie.global_bill_id = gb.global_bill_id AND "
+				+ insurancePeriodMonthPredicate("ie.");
 		return "SELECT gb.global_bill_id AS global_bill_id, gb.insurance_id AS insurance_id, "
-				+ "(SELECT COUNT(*) FROM " + INSURANCE_ETL + " ie WHERE ie.global_bill_id = gb.global_bill_id) "
+				+ "(SELECT COUNT(*) FROM " + INSURANCE_ETL + " ie WHERE " + insuranceInWindow + ") "
 				+ "AS insurance_rows, "
 				+ "(SELECT SUM(COALESCE(ie.total_100, 0)) FROM " + INSURANCE_ETL + " ie "
-				+ "WHERE ie.global_bill_id = gb.global_bill_id) AS insurance_total_all, "
+				+ "WHERE " + insuranceInWindow + ") AS insurance_total_all, "
 				+ "(SELECT SUM(COALESCE(ie.total_100, 0)) FROM " + INSURANCE_ETL + " ie "
 				+ "WHERE ie.global_bill_id = gb.global_bill_id "
 				+ "AND (ie.report_period_month < DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) "
 				+ "OR ie.report_period_month > DATE(DATE_FORMAT(:endDate, '%Y-%m-01')))) AS insurance_total_outside, "
 				+ "(SELECT MAX(ie.insurance_rate) FROM " + INSURANCE_ETL + " ie "
-				+ "WHERE ie.global_bill_id = gb.global_bill_id) AS insurance_rate, "
+				+ "WHERE " + insuranceInWindow + ") AS insurance_rate, "
 				+ "(SELECT MAX(ie.insurance_flat_fee) FROM " + INSURANCE_ETL + " ie "
-				+ "WHERE ie.global_bill_id = gb.global_bill_id) AS insurance_flat_fee, "
+				+ "WHERE " + insuranceInWindow + ") AS insurance_flat_fee, "
 				+ "(SELECT MAX(ie.etl_loaded_at) FROM " + INSURANCE_ETL + " ie "
 				+ "WHERE ie.global_bill_id = gb.global_bill_id) AS insurance_loaded_at, "
 				+ "(SELECT MAX(be.etl_loaded_at) FROM " + BILL_ETL + " be "
@@ -178,9 +194,7 @@ final class ReconciliationBillSummarySql {
 
 	private static String billWhereSql(boolean filterInsuranceId, boolean filterGroup, boolean filterAllowedIds) {
 		StringBuilder sql = new StringBuilder();
-		sql.append("WHERE item_date IS NOT NULL ")
-				.append("AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) ")
-				.append("AND DATE(DATE_FORMAT(item_date, '%Y-%m-01')) <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) ");
+		sql.append("WHERE ").append(billItemMonthPredicate(""));
 		if (filterGroup) {
 			sql.append("AND ").append(InsuranceGroupSql.memberOf("insurance_id"));
 		} else if (filterInsuranceId) {
@@ -190,5 +204,23 @@ final class ReconciliationBillSummarySql {
 			sql.append("AND insurance_id IN (:allowedInsuranceIds) ");
 		}
 		return sql.toString();
+	}
+
+	/** Same item-date month window as {@link BillReportEtlSql}. */
+	static String billItemMonthPredicate(String alias) {
+		String column = alias + "item_date";
+		return column + " IS NOT NULL "
+				+ "AND " + createdDateMonthPredicate(column);
+	}
+
+	static String insurancePeriodMonthPredicate(String alias) {
+		String column = alias + "report_period_month";
+		return column + " >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) "
+				+ "AND " + column + " <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) ";
+	}
+
+	static String createdDateMonthPredicate(String column) {
+		return "DATE(DATE_FORMAT(" + column + ", '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01')) "
+				+ "AND DATE(DATE_FORMAT(" + column + ", '%Y-%m-01')) <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01')) ";
 	}
 }

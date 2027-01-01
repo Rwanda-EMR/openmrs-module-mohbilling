@@ -5,7 +5,7 @@ import java.util.Date;
 
 /**
  * One global bill that appears in Bill Report or Insurance Report but not both,
- * for a selected admission-date range.
+ * for a selected item-created month range.
  */
 public class BillInsuranceReconciliationItem {
 

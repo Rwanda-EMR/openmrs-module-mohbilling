@@ -177,7 +177,19 @@ final class InsuranceReportEtlSql {
 
 	/** Every month slice of one voucher ({@code :globalBillId}), same columns as {@link #reportSql}. */
 	static String reportByGlobalBillSql() {
-		return reportSelectSql("report_etl.global_bill_id = :globalBillId ");
+		return reportByGlobalBillSql(false);
+	}
+
+	/**
+	 * One voucher's Insurance Report rows. When {@code filterPeriod} is true, only
+	 * {@code report_period_month} values inside {@code :startDate}..{@code :endDate} are returned.
+	 */
+	static String reportByGlobalBillSql(boolean filterPeriod) {
+		String where = "report_etl.global_bill_id = :globalBillId ";
+		if (filterPeriod) {
+			where += "AND " + reportPeriodMonthPredicate("report_etl");
+		}
+		return reportSelectSql(where);
 	}
 
 	private static String reportSelectSql(String where) {

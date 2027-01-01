@@ -36,7 +36,7 @@
 <div class="reconHints">
 	<b>Hints</b>
 	<ul>
-		<li>This report lists global bills that appear in <b>Bill Report</b> or <b>Insurance Report</b> for the selected admission dates, but not in both.</li>
+		<li>This report lists global bills that appear in <b>Bill Report</b> or <b>Insurance Report</b> for the selected item-created month, but not in both.</li>
 		<li>The <b>Appears In</b> column shows which report currently has the bill.</li>
 		<li>Insurance Report includes only <b>closed</b> global bills. Open admissions often appear as Bill Report only with reason &quot;not closed&quot;.</li>
 		<li>Both reports read ETL caches. If results look stale, run/wait for Bill Report ETL and Insurance Report ETL.</li>

@@ -226,4 +226,12 @@ public class InsuranceReportEtlSqlTest {
 		Assert.assertFalse(sql.contains(":startDate"));
 		Assert.assertTrue(sql.contains("procedures AS `PROCED.`"));
 	}
+
+	@Test
+	public void reportByGlobalBillSql_canLimitToTheSelectedPeriodMonth() {
+		String sql = InsuranceReportEtlSql.reportByGlobalBillSql(true);
+		Assert.assertTrue(sql.contains("report_etl.global_bill_id = :globalBillId"));
+		Assert.assertTrue(sql.contains("report_etl.report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
+		Assert.assertTrue(sql.contains("report_etl.report_period_month <= DATE(DATE_FORMAT(:endDate, '%Y-%m-01'))"));
+	}
 }

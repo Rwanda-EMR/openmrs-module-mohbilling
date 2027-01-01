@@ -25,6 +25,10 @@ public class BillInsuranceReconciliationSqlTest {
 		Assert.assertTrue(sql.contains("gb.admission_id AS admission_id"));
 		Assert.assertFalse(sql.contains("insurance_id ="));
 		Assert.assertFalse(sql.contains("insurance_category"));
+		Assert.assertTrue(sql.contains("DATE(DATE_FORMAT(item_date, '%Y-%m-01')) >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
+		Assert.assertTrue(sql.contains("ins.report_period_month >= DATE(DATE_FORMAT(:startDate, '%Y-%m-01'))"));
+		Assert.assertFalse(sql.contains("admission_date >= :startDate"));
+		Assert.assertFalse(sql.contains("admission_date <= :endDate"));
 	}
 
 	@Test

@@ -1593,10 +1593,15 @@ public class HibernateBillingDAO implements BillingDAO {
 
     @Override
     public InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId) {
+        return getInsuranceReportForGlobalBillFromEtl(globalBillId, null, null);
+    }
+
+    @Override
+    public InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId, Date startDate, Date endDate) {
         if (globalBillId == null) {
             return new InsuranceReport();
         }
-        return loadInsuranceReportFromEtl(null, null, null, null, null, null, null, globalBillId);
+        return loadInsuranceReportFromEtl(null, null, startDate, endDate, null, null, null, globalBillId);
     }
 
     @Override
@@ -1648,7 +1653,10 @@ public class HibernateBillingDAO implements BillingDAO {
                 firstGlobalBill, maxGlobalBills, allowedInsuranceIds, null);
     }
 
-    /** With {@code voucherGlobalBillId} set, returns every month of that voucher and ignores the other filters. */
+    /**
+     * With {@code voucherGlobalBillId} set, returns that voucher. When start and end dates are also set,
+     * only Insurance Report rows in that item-created month window are returned.
+     */
     private InsuranceReport loadInsuranceReportFromEtl(Integer insuranceIdentifier, Integer insuranceGroupId,
             Date startDate, Date endDate, Integer firstGlobalBill, Integer maxGlobalBills,
             Collection<Integer> allowedInsuranceIds, Integer voucherGlobalBillId) {
@@ -1661,8 +1669,9 @@ public class HibernateBillingDAO implements BillingDAO {
         boolean filterByInsuranceId = !byGlobalBill && !filterByGroup && insuranceIdentifier != null;
         boolean filterAllowed = !byGlobalBill && allowedInsuranceIds != null;
         boolean paged = !byGlobalBill && firstGlobalBill != null && maxGlobalBills != null;
+        boolean voucherPeriod = byGlobalBill && startDate != null && endDate != null;
         SQLQuery billingReportQuery = sessionFactory.getCurrentSession().createSQLQuery(byGlobalBill
-                ? InsuranceReportEtlSql.reportByGlobalBillSql()
+                ? InsuranceReportEtlSql.reportByGlobalBillSql(voucherPeriod)
                 : InsuranceReportEtlSql.reportSql(filterByInsuranceId, filterByGroup, paged, filterAllowed));
         if (paged) {
             billingReportQuery.setInteger("pageLimit", maxGlobalBills);
@@ -1714,7 +1723,8 @@ public class HibernateBillingDAO implements BillingDAO {
         }
         if (byGlobalBill) {
             billingReportQuery.setInteger("globalBillId", voucherGlobalBillId);
-        } else {
+        }
+        if (!byGlobalBill || voucherPeriod) {
             billingReportQuery.setParameter("startDate", startDate);
             billingReportQuery.setParameter("endDate", endDate);
         }
@@ -2310,12 +2320,25 @@ public class HibernateBillingDAO implements BillingDAO {
 
     @Override
     public ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId) {
+        return getReconciliationBillSummaryForGlobalBill(globalBillId, null, null);
+    }
+
+    @Override
+    public ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId, Date startDate,
+            Date endDate) {
         if (globalBillId == null) {
             return null;
         }
-        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(ReconciliationBillSummarySql.globalBillSql());
+        boolean filterPeriod = startDate != null && endDate != null;
+        SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(filterPeriod
+                ? ReconciliationBillSummarySql.globalBillSqlInPeriod()
+                : ReconciliationBillSummarySql.globalBillSql());
         query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
         query.setInteger("globalBillId", globalBillId);
+        if (filterPeriod) {
+            query.setTimestamp("startDate", startDate);
+            query.setTimestamp("endDate", endDate);
+        }
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> resultSet = query.list();
         return resultSet == null || resultSet.isEmpty() ? null : mapReconciliationBillSummaryRow(resultSet.get(0));
@@ -2434,15 +2457,22 @@ public class HibernateBillingDAO implements BillingDAO {
         if (byId.isEmpty()) {
             return Collections.emptyList();
         }
-        applyVoucherTotals(byId, ReconciliationBillSummarySql.billTotalsByGlobalBillIdsSql(), true);
-        applyVoucherTotals(byId, ReconciliationBillSummarySql.insuranceTotalsByGlobalBillIdsSql(), false);
+        if (startDate == null || endDate == null) {
+            return new ArrayList<ReconciliationBillSummaryItem>(byId.values());
+        }
+        applyVoucherTotals(byId, ReconciliationBillSummarySql.billTotalsByGlobalBillIdsSql(), startDate, endDate, true);
+        applyVoucherTotals(byId, ReconciliationBillSummarySql.insuranceTotalsByGlobalBillIdsSql(), startDate, endDate,
+                false);
         return new ArrayList<ReconciliationBillSummaryItem>(byId.values());
     }
 
-    private void applyVoucherTotals(Map<Integer, ReconciliationBillSummaryItem> byId, String sql, boolean billSide) {
+    private void applyVoucherTotals(Map<Integer, ReconciliationBillSummaryItem> byId, String sql, Date startDate,
+            Date endDate, boolean billSide) {
         SQLQuery query = sessionFactory.getCurrentSession().createSQLQuery(sql);
         query.setResultTransformer(Transformers.ALIAS_TO_ENTITY_MAP);
         query.setParameterList("globalBillIds", byId.keySet());
+        query.setTimestamp("startDate", startDate);
+        query.setTimestamp("endDate", endDate);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> resultSet = query.list();
         if (resultSet == null) {

@@ -1590,8 +1590,21 @@ public class BillingServiceImpl implements BillingService {
 
     @Override
     @Transactional(readOnly = true)
+    public ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId, Date startDate,
+            Date endDate) {
+        return billingDAO.getReconciliationBillSummaryForGlobalBill(globalBillId, startDate, endDate);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId) {
         return billingDAO.getInsuranceReportForGlobalBillFromEtl(globalBillId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId, Date startDate, Date endDate) {
+        return billingDAO.getInsuranceReportForGlobalBillFromEtl(globalBillId, startDate, endDate);
     }
 
     @Override

@@ -3,7 +3,7 @@ package org.openmrs.module.mohbilling.model;
 import java.math.BigDecimal;
 
 /**
- * Bill Report and Insurance Report 100% totals for one insurer in one admission-date window.
+ * Bill Report and Insurance Report 100% totals for one insurer in one item-created month window.
  */
 public class DashboardInsuranceTotal {
 

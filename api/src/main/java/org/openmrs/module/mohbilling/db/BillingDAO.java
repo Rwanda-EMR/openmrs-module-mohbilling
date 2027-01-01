@@ -772,7 +772,7 @@ public interface BillingDAO {
 
 	/**
 	 * Global bills present in Bill Report ETL or Insurance Report ETL but not both,
-	 * for the given admission-date range (all insurers).
+	 * for the given item-created month range (all insurers).
 	 */
 	List<BillInsuranceReconciliationItem> getBillInsuranceReconciliation(Date startDate, Date endDate);
 
@@ -830,7 +830,7 @@ public interface BillingDAO {
 	Set<Integer> getRecoveryLockedGlobalBillIds(Collection<Integer> globalBillIds);
 
 	/**
-	 * Bill 100% and Insurance Report 100% totals per insurer for an admission-date window.
+	 * Bill 100% and Insurance Report 100% totals per insurer for an item-created month window.
 	 */
 	List<DashboardInsuranceTotal> getDashboardInsuranceTotals(Date startDate, Date endDate);
 
@@ -862,8 +862,19 @@ public interface BillingDAO {
 	/** Bill vs Insurance summary of one voucher over every month, or null when it has no Bill ETL rows. */
 	ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId);
 
+	/**
+	 * Same voucher summary, with Bill and Insurance amounts limited to the item-created month window.
+	 */
+	ReconciliationBillSummaryItem getReconciliationBillSummaryForGlobalBill(Integer globalBillId, Date startDate,
+			Date endDate);
+
 	/** Every Insurance ETL month slice of one voucher. */
 	InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId);
+
+	/**
+	 * Insurance Report rows of one voucher whose {@code report_period_month} is inside the selected window.
+	 */
+	InsuranceReport getInsuranceReportForGlobalBillFromEtl(Integer globalBillId, Date startDate, Date endDate);
 
 	List<InsuranceReportGroup> getInsuranceReportGroups(boolean includeRetired);
 
@@ -908,7 +919,8 @@ public interface BillingDAO {
 	Integer getBuildReportGlobalBillId(Integer admissionId);
 
 	/**
-	 * Bill Report ETL totals (100%, co-payment, RSSB) per global bill for the admission-date window.
+	 * Bill Report ETL totals (100%, co-payment, RSSB) and Insurance Report totals per global bill
+	 * for the item-created month window.
 	 */
 	List<ReconciliationBillSummaryItem> getBillReportTotalsByGlobalBillIds(List<Integer> globalBillIds,
 			Date startDate, Date endDate);

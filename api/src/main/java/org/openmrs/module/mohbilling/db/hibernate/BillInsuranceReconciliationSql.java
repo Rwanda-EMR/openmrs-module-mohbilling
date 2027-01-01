@@ -2,6 +2,7 @@ package org.openmrs.module.mohbilling.db.hibernate;
 
 /**
  * Native SQL comparing Bill Report ETL vs Insurance Report ETL by {@code global_bill_id}.
+ * Presence and totals follow the item-created month used by both reports.
  */
 final class BillInsuranceReconciliationSql {
 
@@ -12,7 +13,7 @@ final class BillInsuranceReconciliationSql {
 	}
 
 	/**
-	 * Bills present in one report ETL but not the other for the same admission-date window.
+	 * Bills present in one report ETL but not the other for the same item-created month window.
 	 * Column {@code appears_in} is {@code Bill Report} or {@code Insurance Report}.
 	 * Includes {@code admission_id} for one-shot rematerialize
 	 * ({@code mohbilling.etl.rematerialize.admissionIds} / {@code globalBillIds}).
@@ -63,14 +64,14 @@ final class BillInsuranceReconciliationSql {
 				+ "MAX(insurance_name) AS insurance_name, "
 				+ "SUM(COALESCE(total_invoice, 0)) AS total_amount "
 				+ "FROM " + BILL_ETL + " "
-				+ "WHERE admission_date >= :startDate AND admission_date <= :endDate "
+				+ "WHERE " + ReconciliationBillSummarySql.billItemMonthPredicate("")
 				+ "AND global_bill_id IS NOT NULL "
 				+ excludeAutoCreateInsurance("insurance_name")
 				+ "GROUP BY global_bill_id"
 				+ ") bill "
 				+ "LEFT JOIN " + INSURANCE_ETL + " ins "
 				+ "ON ins.global_bill_id = bill.global_bill_id "
-				+ "AND ins.admission_date >= :startDate AND ins.admission_date <= :endDate "
+				+ "AND " + ReconciliationBillSummarySql.insurancePeriodMonthPredicate("ins.")
 				+ "LEFT JOIN moh_bill_global_bill gb ON gb.global_bill_id = bill.global_bill_id "
 				+ "WHERE ins.global_bill_id IS NULL";
 	}
@@ -92,11 +93,11 @@ final class BillInsuranceReconciliationSql {
 				+ "LEFT JOIN moh_bill_global_bill gb ON gb.global_bill_id = ins.global_bill_id "
 				+ "LEFT JOIN ("
 				+ "SELECT DISTINCT global_bill_id FROM " + BILL_ETL + " "
-				+ "WHERE admission_date >= :startDate AND admission_date <= :endDate "
+				+ "WHERE " + ReconciliationBillSummarySql.billItemMonthPredicate("")
 				+ "AND global_bill_id IS NOT NULL "
 				+ excludeAutoCreateInsurance("insurance_name")
 				+ ") bill ON bill.global_bill_id = ins.global_bill_id "
-				+ "WHERE ins.admission_date >= :startDate AND ins.admission_date <= :endDate "
+				+ "WHERE " + ReconciliationBillSummarySql.insurancePeriodMonthPredicate("ins.")
 				+ excludeAutoCreateInsurance("ins.insurance_name")
 				+ "AND bill.global_bill_id IS NULL";
 	}
