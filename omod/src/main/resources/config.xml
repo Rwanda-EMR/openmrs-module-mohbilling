@@ -379,6 +379,42 @@
     </globalProperty>
 
     <globalProperty>
+        <property>mohbilling.irembopay.connectTimeoutSeconds</property>
+        <defaultValue>120</defaultValue>
+        <description>
+            Seconds allowed to open a connection to Irembo Pay. Raise this on a slow hospital network.
+            Used for single invoice and batch invoice requests. Applied on the next Irembo call.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.irembopay.readTimeoutSeconds</property>
+        <defaultValue>180</defaultValue>
+        <description>
+            Seconds allowed between bytes while waiting for an Irembo Pay response. Raise this when a
+            batch invoice request needs more time to answer. Applied on the next Irembo call.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.irembopay.writeTimeoutSeconds</property>
+        <defaultValue>120</defaultValue>
+        <description>
+            Seconds allowed between bytes while sending an Irembo Pay request. Applied on the next Irembo call.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
+        <property>mohbilling.irembopay.callTimeoutSeconds</property>
+        <defaultValue>240</defaultValue>
+        <description>
+            Seconds allowed for one whole Irembo Pay call, including connect, send, and read. Raise this
+            when batch invoice requests time out on a slow server. If this is shorter than the connect,
+            read, or write timeout, the longer of those values is used. Applied on the next Irembo call.
+        </description>
+    </globalProperty>
+
+    <globalProperty>
         <property>mohbilling.iremboChecker.username</property>
         <defaultValue></defaultValue>
         <description>

@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import org.openmrs.module.mohbilling.irembo.util.Environment;
 import org.openmrs.module.mohbilling.irembo.util.IremboHttpLogInterceptor;
+import org.openmrs.module.mohbilling.irembo.util.IremboHttpTimeouts;
 
 abstract public class Config {
     /**
@@ -12,31 +13,9 @@ abstract public class Config {
      */
     protected static final String API_VERSION = "2";
 
-    /**
-     * Time allowed to establish a TCP connection (and complete TLS handshake) to Irembo Pay.
-     * OkHttp default is 10s; hospital networks often need longer.
-     */
-    protected static final long CONNECT_TIMEOUT_SECONDS = 120L;
-    /**
-     * Time allowed between consecutive bytes while reading the response body.
-     */
-    protected static final long READ_TIMEOUT_SECONDS = 180L;
-    /**
-     * Time allowed between consecutive bytes while writing the request body.
-     */
-    protected static final long WRITE_TIMEOUT_SECONDS = 120L;
-    /**
-     * Hard ceiling for the entire call (connect + write + read).
-     */
-    protected static final long CALL_TIMEOUT_SECONDS = 240L;
-
-    private static final OkHttpClient SHARED_HTTP_CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .addInterceptor(new IremboHttpLogInterceptor())
-            .build();
+    private static final Object HTTP_CLIENT_LOCK = new Object();
+    private static OkHttpClient sharedHttpClient;
+    private static String sharedHttpClientSignature;
 
     protected String apiKey;
     protected Environment environment;
@@ -61,9 +40,28 @@ abstract public class Config {
 
     /**
      * Shared OkHttp client for all Irembo Pay HTTP calls (connection pooling + consistent timeouts).
+     * Timeouts come from global properties and are reapplied when those values change.
      */
     protected OkHttpClient httpClient() {
-        return SHARED_HTTP_CLIENT;
+        IremboHttpTimeouts timeouts = IremboHttpTimeouts.current();
+        String signature = timeouts.signature();
+        OkHttpClient existing = sharedHttpClient;
+        if (existing != null && signature.equals(sharedHttpClientSignature)) {
+            return existing;
+        }
+        synchronized (HTTP_CLIENT_LOCK) {
+            if (sharedHttpClient == null || !signature.equals(sharedHttpClientSignature)) {
+                sharedHttpClient = new OkHttpClient.Builder()
+                        .connectTimeout(timeouts.getConnectSeconds(), TimeUnit.SECONDS)
+                        .readTimeout(timeouts.getReadSeconds(), TimeUnit.SECONDS)
+                        .writeTimeout(timeouts.getWriteSeconds(), TimeUnit.SECONDS)
+                        .callTimeout(timeouts.getCallSeconds(), TimeUnit.SECONDS)
+                        .addInterceptor(new IremboHttpLogInterceptor())
+                        .build();
+                sharedHttpClientSignature = signature;
+            }
+            return sharedHttpClient;
+        }
     }
 
     protected void applyStandardHeaders(okhttp3.Request.Builder builder) {

@@ -124,6 +124,22 @@ public class BillingConstants {
 	public static final String GLOBAL_PROPERTY_IREMBO_CHECKER_USERNAME = "mohbilling.iremboChecker.username";
 	public static final String GLOBAL_PROPERTY_IREMBO_CHECKER_PASSWORD = "mohbilling.iremboChecker.password";
 	public static final String GLOBAL_PROPERTY_IREMBO_CHECKER_PUBLIC_IP = "mohbilling.iremboChecker.publicIp";
+	/** Seconds allowed to open a connection to Irembo Pay. */
+	public static final String GLOBAL_PROPERTY_IREMBO_CONNECT_TIMEOUT_SECONDS =
+			"mohbilling.irembopay.connectTimeoutSeconds";
+	public static final String DEFAULT_IREMBO_CONNECT_TIMEOUT_SECONDS = "120";
+	/** Seconds allowed between bytes while reading an Irembo Pay response. */
+	public static final String GLOBAL_PROPERTY_IREMBO_READ_TIMEOUT_SECONDS =
+			"mohbilling.irembopay.readTimeoutSeconds";
+	public static final String DEFAULT_IREMBO_READ_TIMEOUT_SECONDS = "180";
+	/** Seconds allowed between bytes while writing an Irembo Pay request. */
+	public static final String GLOBAL_PROPERTY_IREMBO_WRITE_TIMEOUT_SECONDS =
+			"mohbilling.irembopay.writeTimeoutSeconds";
+	public static final String DEFAULT_IREMBO_WRITE_TIMEOUT_SECONDS = "120";
+	/** Seconds allowed for one whole Irembo Pay call, including batch invoice requests. */
+	public static final String GLOBAL_PROPERTY_IREMBO_CALL_TIMEOUT_SECONDS =
+			"mohbilling.irembopay.callTimeoutSeconds";
+	public static final String DEFAULT_IREMBO_CALL_TIMEOUT_SECONDS = "240";
 	public static final String GLOBAL_PROPERTY_HIE_URL = "rwandaemr.hie.url";
 	/** Defined by the reconciliation app; required to change rc_insurance_group rows. */
 	public static final String PRIVILEGE_MANAGE_INSURANCE_GROUPS = "Task: reconciliationapp.manageInsuranceGroups";
